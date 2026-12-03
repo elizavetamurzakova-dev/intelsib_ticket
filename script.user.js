@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      1.7
+// @version      1.8
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает новые тикеты, которые открывали, но не отвечали. Куки viewedIds.
@@ -17,10 +17,7 @@
     function waitForJQuery(cb, tries) {
         tries = tries || 0;
         if (window.jQuery) return cb(window.jQuery);
-        if (tries > 50) {
-            console.warn('[viewed] jQuery не найден');
-            return;
-        }
+        if (tries > 50) return;
         setTimeout(function () { waitForJQuery(cb, tries + 1); }, 100);
     }
 
@@ -43,7 +40,7 @@
         function getViewedIds() {
             var raw = getCookie('viewedIds');
             try { return raw ? JSON.parse(raw) : []; }
-            catch (e) { console.warn('[viewed] Ошибка парсинга куки:', raw); return []; }
+            catch (e) { return []; }
         }
         function saveViewedIds(ids) { setCookie('viewedIds', JSON.stringify(ids), 30); }
 
@@ -60,25 +57,6 @@
             return $('table.table tr').filter(function () {
                 return normalizeId($(this).find('td').first().text()) === id;
             });
-        }
-
-        /* ========== Дамп строки таблицы ========== */
-        function dumpRow($row) {
-            if (!$row || !$row.length) return 'строка не найдена';
-            var attrs = {};
-            if ($row[0] && $row[0].attributes) {
-                for (var i = 0; i < $row[0].attributes.length; i++) {
-                    var a = $row[0].attributes[i];
-                    if (a.name.indexOf('data-') === 0) attrs[a.name] = a.value;
-                }
-            }
-            return {
-                classes: $row.attr('class') || '(нет)',
-                'data-key': $row.attr('data-key') || '(нет)',
-                firstTdText: normalizeId($row.find('td').first().text()),
-                dataAttrs: attrs,
-                isViewedTicket: $row.hasClass('viewed-ticket')
-            };
         }
 
         /* ========== 0. Галочка в модалке ========== */
@@ -106,16 +84,6 @@
 
             $('#ticketModal').data('sent', false).data('rowId', rowId);
             $('#ignoreViewed').prop('checked', false);
-
-            console.group('[viewed] ▶ КЛИК ПО ТИКЕТУ');
-            console.log('rowId:', rowId);
-            console.log('был подсвечен (viewed-ticket):', wasViewed);
-            console.log('currentTicketId:', currentTicketId);
-            console.log('data("rowId") в модалке:', $('#ticketModal').data('rowId'));
-            console.log('есть в viewedIds:', isViewed(rowId));
-            console.log('viewedIds сейчас:', getViewedIds());
-            console.log('дамп строки:', dumpRow($row));
-            console.groupEnd();
         });
 
         /* ========== 2. Кнопка «Отправить» ========== */
@@ -129,18 +97,9 @@
             $m.data('sent', true);
 
             var rowId = currentTicketId;
-            var source = 'currentTicketId';
             if (rowId === undefined || rowId === null || rowId === '') {
                 rowId = $m.data('rowId');
-                source = 'data("rowId")';
             }
-
-            console.group('[viewed] ▶ ОТПРАВКА');
-            console.log('кнопка:', btnText);
-            console.log('rowId:', rowId, '(источник:', source + ')');
-            console.log('currentTicketId:', currentTicketId);
-            console.log('data("rowId"):', $m.data('rowId'));
-            console.log('открытый тикет был подсвечен:', currentTicketWasViewed);
 
             // Резерв
             if (rowId === undefined || rowId === null || rowId === '') {
@@ -150,31 +109,21 @@
                     rowId = normalizeId($active.attr('data-key') || $active.find('td').first().text());
                     currentTicketId = rowId;
                     currentTicketWasViewed = $active.hasClass('viewed-ticket');
-                    console.log('РЕЗЕРВ → rowId:', rowId, '| был подсвечен:', currentTicketWasViewed);
                 }
             }
 
             if (rowId === undefined || rowId === null || rowId === '') {
-                console.warn('rowId не найден — ID не будет удалён');
-                console.groupEnd();
                 return;
             }
 
             rowId = normalizeId(rowId);
-            var ignore = $('#ignoreViewed').prop('checked');
             var ids = getViewedIds();
             var idx = ids.indexOf(rowId);
-
-            console.log('viewedIds до отправки:', ids);
-            console.log('ищем rowId в viewedIds:', rowId, '→ индекс:', idx);
-            console.log('дамп строки по rowId:', dumpRow(findRowById(rowId)));
 
             if (idx !== -1) {
                 ids.splice(idx, 1);
                 saveViewedIds(ids);
-                console.log('✅ ID удалён из viewedIds');
             } else {
-                console.log('⚠ ID не найден в viewedIds — пробуем аварийный поиск');
                 var $openedRow = $('table.table tr.newMessage').filter(function () {
                     return normalizeId($(this).find('td').first().text()) === rowId;
                 });
@@ -184,18 +133,11 @@
                     if (altIdx !== -1) {
                         ids.splice(altIdx, 1);
                         saveViewedIds(ids);
-                        console.log('✅ Аварийно удалили ID:', altId);
-                    } else {
-                        console.log('❌ Аварийный ID тоже не найден:', altId);
                     }
-                } else {
-                    console.log('❌ Открытая строка newMessage не найдена');
                 }
             }
 
             findRowById(rowId).removeClass('viewed-ticket');
-            console.log('куки после отправки:', getCookie('viewedIds'));
-            console.groupEnd();
         });
 
         /* ========== 3. Закрытие ========== */
@@ -203,14 +145,11 @@
             var $m = $('#ticketModal');
             var sent = $m.data('sent');
             var rowId = currentTicketId;
-            var source = 'currentTicketId';
             if (rowId === undefined || rowId === null || rowId === '') {
                 rowId = $m.data('rowId');
-                source = 'data("rowId")';
             }
 
             if (rowId === undefined || rowId === null || rowId === '') {
-                console.log('[viewed] ▶ ЗАКРЫТИЕ — rowId не найден, пропуск');
                 return;
             }
 
@@ -219,27 +158,14 @@
             var ids = getViewedIds();
             var idx = ids.indexOf(rowId);
 
-            console.group('[viewed] ▶ ЗАКРЫТИЕ');
-            console.log('sent:', sent, '| rowId:', rowId, '(источник:', source + ')', '| ignore:', ignore);
-            console.log('открытый тикет был подсвечен:', currentTicketWasViewed);
-            console.log('был в viewedIds:', idx !== -1);
-            console.log('viewedIds до закрытия:', ids);
-            console.log('дамп строки:', dumpRow(findRowById(rowId)));
-
             if (ignore) {
                 if (idx !== -1) { ids.splice(idx, 1); saveViewedIds(ids); }
                 findRowById(rowId).removeClass('viewed-ticket');
-                console.log('галочка стоит → ID не отмечается');
             } else if (sent === false) {
-                if (idx === -1) { ids.push(rowId); saveViewedIds(ids); console.log('✅ Добавили в viewedIds'); }
-                else { console.log('уже был в viewedIds, повторно не добавляем'); }
+                if (idx === -1) { ids.push(rowId); saveViewedIds(ids); }
             } else {
                 if (idx !== -1) { ids.splice(idx, 1); saveViewedIds(ids); }
-                console.log('ответили → ничего не добавляем');
             }
-
-            console.log('куки после закрытия:', getCookie('viewedIds'));
-            console.groupEnd();
         });
 
         /* ========== 4. Подсветка ========== */
@@ -277,66 +203,5 @@
             var observer = new MutationObserver(function () { ensureCheckbox(); highlightViewedTickets(); });
             observer.observe(document.body, { childList: true, subtree: true });
         });
-
-        /* ========== 7. Отладка ========== */
-        window.viewedDebug = {
-            all: function () { return getViewedIds(); },
-            has: function (id) { return isViewed(id); },
-            add: function (id) {
-                var ids = getViewedIds(); var norm = normalizeId(id);
-                if (ids.indexOf(norm) === -1) { ids.push(norm); saveViewedIds(ids); }
-                return getViewedIds();
-            },
-            remove: function (id) {
-                var ids = getViewedIds(); var norm = normalizeId(id); var idx = ids.indexOf(norm);
-                if (idx !== -1) { ids.splice(idx, 1); saveViewedIds(ids); }
-                return getViewedIds();
-            },
-            clear: function () { saveViewedIds([]); return []; },
-            raw: function () { return getCookie('viewedIds'); },
-            findRow: function (id) { return findRowById(id); },
-            current: function () { return { id: currentTicketId, wasViewed: currentTicketWasViewed }; },
-            viewedRows: function () {
-                return $('table.table tr.viewed-ticket').map(function () {
-                    return normalizeId($(this).attr('data-key') || $(this).find('td').first().text());
-                }).get();
-            },
-            /* Полный дамп состояния */
-            dump: function () {
-                console.group('[viewed] D U M P');
-                console.log('location:', location.href);
-                console.log('куки viewedIds (raw):', getCookie('viewedIds'));
-                console.log('viewedIds (parsed):', getViewedIds());
-                console.log('currentTicketId:', currentTicketId);
-                console.log('currentTicketWasViewed:', currentTicketWasViewed);
-                console.log('data("rowId"):', $('#ticketModal').data('rowId'));
-                console.log('data("sent"):', $('#ticketModal').data('sent'));
-                console.log('галочка ignoreViewed:', $('#ignoreViewed').prop('checked'));
-                console.log('строк с классом viewed-ticket:', $('table.table tr.viewed-ticket').length);
-                var rows = [];
-                $('table.table tr[data-key]').each(function () {
-                    rows.push(dumpRow($(this)));
-                });
-                console.table(rows);
-                console.groupEnd();
-            },
-            /* Трассировка конкретного ID */
-            trace: function (id) {
-                var norm = normalizeId(id);
-                var ids = getViewedIds();
-                var idx = ids.indexOf(norm);
-                console.group('[viewed] TRACE ' + norm);
-                console.log('в viewedIds:', idx !== -1, '| индекс:', idx);
-                console.log('все viewedIds:', ids);
-                var $row = findRowById(norm);
-                console.log('строка найдена:', $row.length > 0);
-                if ($row.length) console.log('дамп строки:', dumpRow($row));
-                console.log('currentTicketId совпадает:', currentTicketId === norm);
-                console.groupEnd();
-            }
-        };
-
-        console.log('[viewed] Скрипт инициализирован на', location.href);
-        console.log('[viewed] Доступна отладка: viewedDebug.dump(), viewedDebug.trace(id), viewedDebug.viewedRows()');
     });
 })();
