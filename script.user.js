@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      1.8
+// @version      1.9
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает новые тикеты, которые открывали, но не отвечали. Куки viewedIds.
 // @author       you
-// @match        https://lk.intelsib.ru*
+// @match        https://lk.intelsib.ru/*
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
@@ -111,10 +111,17 @@
             $closeBtn.before($wrap);
         }
 
-        /* ========== 1. Клик по тикету ========== */
-        $(document).on('click', 'tr.newMessage', function () {
+        /* ========== 1. Клик по любой строке таблицы (запоминаем ID) ========== */
+        $(document).on('click', 'table.table tr', function (e) {
             var $row = $(this);
+            if (!$row.find('td').length) return; // пропускаем заголовки и пустые строки
+
             var rowId = normalizeId($row.attr('data-key') || $row.find('td').first().text());
+            if (!rowId) {
+                console.log('[viewed] клик по строке, но rowId пустой — пропуск');
+                return;
+            }
+
             var wasViewed = $row.hasClass('viewed-ticket');
 
             currentTicketId = rowId;
@@ -123,13 +130,15 @@
             $('#ticketModal').data('sent', false).data('rowId', rowId);
             $('#ignoreViewed').prop('checked', false);
 
-            console.group('[viewed] ▶ КЛИК ПО ТИКЕТУ');
+            console.group('[viewed] ▶ КЛИК ПО СТРОКЕ');
             console.log('rowId:', rowId);
             console.log('был подсвечен (viewed-ticket):', wasViewed);
             console.log('currentTicketId:', currentTicketId);
+            console.log('data("rowId") в модалке:', $('#ticketModal').data('rowId'));
             console.log('есть в viewedIds:', isViewed(rowId));
             console.log('viewedIds сейчас:', getViewedIds());
             console.log('дамп строки:', dumpRow($row));
+            console.log('клик был по:', e.target.tagName, e.target.className || '(без класса)');
             console.groupEnd();
         });
 
@@ -144,7 +153,7 @@
             }
         });
 
-        /* ========== 2b. Клик по любой кнопке в модалке (отладка) ========== */
+        /* ========== 2b. Клик по кнопке в модалке ========== */
         $(document).on('click', '#ticketModal button, #ticketModal input[type="submit"], #ticketModal input[type="button"], #ticketModal a', function () {
             var $btn = $(this);
             var btnText = ($btn.text() || $btn.val() || '').trim();
@@ -173,17 +182,6 @@
             console.log('currentTicketId:', currentTicketId);
             console.log('data("rowId"):', $m.data('rowId'));
             console.log('открытый тикет был подсвечен:', currentTicketWasViewed);
-
-            if (rowId === undefined || rowId === null || rowId === '') {
-                var $active = $('table.table tr.selected, table.table tr.active, table.table tr.info, table.table tr.success').first();
-                if (!$active.length) $active = $('table.table tr[data-key]').first();
-                if ($active.length) {
-                    rowId = normalizeId($active.attr('data-key') || $active.find('td').first().text());
-                    currentTicketId = rowId;
-                    currentTicketWasViewed = $active.hasClass('viewed-ticket');
-                    console.log('РЕЗЕРВ → rowId:', rowId, '| был подсвечен:', currentTicketWasViewed);
-                }
-            }
 
             if (rowId === undefined || rowId === null || rowId === '') {
                 console.warn('rowId не найден — ID не будет удалён');
@@ -234,7 +232,6 @@
                 if (idx === -1) { ids.push(rowId); saveViewedIds(ids); console.log('✅ Добавили в viewedIds'); }
                 else { console.log('уже был в viewedIds, повторно не добавляем'); }
             } else {
-                // sent === true — страховка: удаляем, если вдруг остался
                 if (idx !== -1) {
                     ids.splice(idx, 1);
                     saveViewedIds(ids);
@@ -335,7 +332,6 @@
                 console.log('currentTicketId совпадает:', currentTicketId === norm);
                 console.groupEnd();
             },
-            /* Почему ID может оставаться в куки */
             why: function (id) {
                 var norm = normalizeId(id);
                 var ids = getViewedIds();
