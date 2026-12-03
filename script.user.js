@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      1.2
+// @version      1.3
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает новые тикеты, которые открывали, но не отвечали. Куки viewedIds.
@@ -40,19 +40,41 @@
 
         function getViewedIds() {
             var raw = getCookie('viewedIds');
-            return raw ? JSON.parse(raw) : [];
+            try {
+                return raw ? JSON.parse(raw) : [];
+            } catch (e) {
+                console.warn('[viewed] Ошибка парсинга куки viewedIds:', raw);
+                return [];
+            }
         }
         function saveViewedIds(ids) {
             setCookie('viewedIds', JSON.stringify(ids), 30);
         }
 
+        /* ========== Нормализация ID ========== */
+        function normalizeId(id) {
+            return String(id == null ? '' : id).trim().replace(/\s+/g, ' ');
+        }
+
         /* ========== Проверка: есть ли ID в куки ========== */
         function isViewed(rowId) {
-            return getViewedIds().indexOf(String(rowId)) !== -1;
+            var id = normalizeId(rowId);
+            return getViewedIds().indexOf(id) !== -1;
+        }
+
+        /* ========== Поиск строки таблицы по ID ========== */
+        function findRowById(rowId) {
+            var id = normalizeId(rowId);
+            // сначала по data-key
+            var $row = $('table.table tr[data-key="' + id + '"]');
+            if ($row.length) return $row;
+            // если data-key нет — ищем по тексту первой ячейки
+            return $('table.table tr').filter(function () {
+                return normalizeId($(this).find('td').first().text()) === id;
+            });
         }
 
         /* ========== 0. Вставка галочки в модалку ========== */
-        // модалка может создаваться позже — следим за её появлением
         function ensureCheckbox() {
             var $closeBtn = $('#ticketModal button.close').first();
             if (!$closeBtn.length) return;
@@ -69,7 +91,11 @@
 
         /* ========== 1. Клик по новому тикету ========== */
         $(document).on('click', 'tr.newMessage', function () {
-            var rowId = String($(this).attr('data-key') || $(this).find('td').first().text().trim());
+            var $row = $(this);
+            var rowId = normalizeId(
+                $row.attr('data-key') || $row.find('td').first().text()
+            );
+
             $('#ticketModal').data('sent', false).data('rowId', rowId);
             $('#ignoreViewed').prop('checked', false);
 
@@ -78,23 +104,31 @@
         });
 
         /* ========== 2. Кнопка «Отправить» ========== */
-        $(document).on('click', '#ticketModal button:contains("Отправить")', function () {
+        $(document).on('click', '#ticketModal button', function () {
+            var $btn = $(this);
+            var btnText = $btn.text().trim().toLowerCase();
+            if (btnText.indexOf('отправить') === -1) return; // не та кнопка
+
             var $m = $('#ticketModal');
             $m.data('sent', true);
 
             var rowId = $m.data('rowId');
             if (rowId === undefined) return;
-            rowId = String(rowId);
+            rowId = normalizeId(rowId);
 
             var ignore = $('#ignoreViewed').prop('checked');
             var ids = getViewedIds();
             var idx = ids.indexOf(rowId);
 
+            // Удаляем ID из куки, если он там был
             if (idx !== -1) {
                 ids.splice(idx, 1);
                 saveViewedIds(ids);
-                $('table.table tr[data-key="' + rowId + '"]').removeClass('viewed-ticket');
+                console.log('[viewed] ID удалён из viewedIds при отправке');
             }
+
+            // Снимаем класс со строки
+            findRowById(rowId).removeClass('viewed-ticket');
 
             console.log('[viewed] Отправить → sent = true | ignore =', ignore);
             console.log('[viewed] Был в viewedIds до отправки:', idx !== -1);
@@ -112,7 +146,7 @@
                 return;
             }
 
-            rowId = String(rowId);
+            rowId = normalizeId(rowId);
 
             var ignore = $('#ignoreViewed').prop('checked');
             var ids = getViewedIds();
@@ -126,7 +160,7 @@
                     ids.splice(idx, 1);
                     saveViewedIds(ids);
                 }
-                $('table.table tr[data-key="' + rowId + '"]').removeClass('viewed-ticket');
+                findRowById(rowId).removeClass('viewed-ticket');
                 console.log('[viewed] Галочка стоит → ID не отмечается');
             } else if (sent === false) {
                 if (idx === -1) {
@@ -137,6 +171,12 @@
                     console.log('[viewed] Не ответили → уже был в viewedIds, повторно не добавляем');
                 }
             } else {
+                // sent === true → ID уже удалён в обработчике «Отправить»
+                // на всякий случай ещё раз удалим, если остался
+                if (idx !== -1) {
+                    ids.splice(idx, 1);
+                    saveViewedIds(ids);
+                }
                 console.log('[viewed] Ответили → ничего не добавляем');
             }
 
@@ -151,11 +191,12 @@
                 return;
             }
             $('table.table.table-striped.table-bordered.table-hover tr[data-key]').each(function () {
-                var key = String($(this).data('key'));
-                if (isViewed(key)) {
-                    $(this).addClass('viewed-ticket');
+                var $row = $(this);
+                var key = normalizeId($row.data('key') || $row.find('td').first().text());
+                if (viewedIds.indexOf(key) !== -1) {
+                    $row.addClass('viewed-ticket');
                 } else {
-                    $(this).removeClass('viewed-ticket');
+                    $row.removeClass('viewed-ticket');
                 }
             });
         }
@@ -201,20 +242,23 @@
             has: function (id) { return isViewed(id); },
             add: function (id) {
                 var ids = getViewedIds();
-                if (ids.indexOf(String(id)) === -1) {
-                    ids.push(String(id));
+                var norm = normalizeId(id);
+                if (ids.indexOf(norm) === -1) {
+                    ids.push(norm);
                     saveViewedIds(ids);
                 }
                 return getViewedIds();
             },
             remove: function (id) {
                 var ids = getViewedIds();
-                var idx = ids.indexOf(String(id));
+                var norm = normalizeId(id);
+                var idx = ids.indexOf(norm);
                 if (idx !== -1) { ids.splice(idx, 1); saveViewedIds(ids); }
                 return getViewedIds();
             },
             clear: function () { saveViewedIds([]); return []; },
-            raw: function () { return getCookie('viewedIds'); }
+            raw: function () { return getCookie('viewedIds'); },
+            findRow: function (id) { return findRowById(id); }
         };
 
         console.log('[viewed] Скрипт инициализирован на', location.href);
