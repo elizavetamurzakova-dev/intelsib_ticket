@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      1.5
+// @version      1.6
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает новые тикеты, которые открывали, но не отвечали. Куки viewedIds.
@@ -28,6 +28,7 @@
 
         /* ========== Глобальная переменная для текущего тикета ========== */
         var currentTicketId = null;
+        var currentTicketWasViewed = false; // был ли открытый тикет подсвечен
 
         /* ========== Помощники для куки ========== */
         function getCookie(name) {
@@ -93,13 +94,18 @@
                 $row.attr('data-key') || $row.find('td').first().text()
             );
 
-            currentTicketId = rowId; // сохраняем глобально
+            var wasViewed = $row.hasClass('viewed-ticket');
+
+            currentTicketId = rowId;
+            currentTicketWasViewed = wasViewed;
 
             $('#ticketModal').data('sent', false).data('rowId', rowId);
             $('#ignoreViewed').prop('checked', false);
 
             console.log('[viewed] КЛИК ПО ТИКЕТУ → rowId =', rowId);
+            console.log('[viewed] Был ли тикет подсвечен (viewed-ticket):', wasViewed);
             console.log('[viewed] currentTicketId =', currentTicketId);
+            console.log('[viewed] data("rowId") в модалке =', $('#ticketModal').data('rowId'));
             console.log('[viewed] Уже в viewedIds:', isViewed(rowId));
             console.log('[viewed] viewedIds сейчас:', getViewedIds());
         });
@@ -116,12 +122,12 @@
             var $m = $('#ticketModal');
             $m.data('sent', true);
 
-            // Сначала глобальная переменная, потом data
             var rowId = currentTicketId;
             if (rowId === undefined || rowId === null || rowId === '') {
                 rowId = $m.data('rowId');
             }
             console.log('[viewed] rowId при отправке (до резерва) =', rowId);
+            console.log('[viewed] Открытый тикет был подсвечен (viewed-ticket):', currentTicketWasViewed);
 
             // Резерв: если rowId всё ещё null — ищем активную строку
             if (rowId === undefined || rowId === null || rowId === '') {
@@ -132,7 +138,8 @@
                 if ($active.length) {
                     rowId = normalizeId($active.attr('data-key') || $active.find('td').first().text());
                     currentTicketId = rowId;
-                    console.log('[viewed] Резервный rowId =', rowId);
+                    currentTicketWasViewed = $active.hasClass('viewed-ticket');
+                    console.log('[viewed] Резервный rowId =', rowId, '| был подсвечен:', currentTicketWasViewed);
                 }
             }
 
@@ -201,6 +208,7 @@
             var idx = ids.indexOf(rowId);
 
             console.log('[viewed] Закрыть → sent =', sent, '| rowId =', rowId, '| ignore =', ignore);
+            console.log('[viewed] Был ли открытый тикет подсвечен (viewed-ticket):', currentTicketWasViewed);
             console.log('[viewed] Был в viewedIds до закрытия:', idx !== -1);
 
             if (ignore) {
@@ -302,7 +310,12 @@
             clear: function () { saveViewedIds([]); return []; },
             raw: function () { return getCookie('viewedIds'); },
             findRow: function (id) { return findRowById(id); },
-            current: function () { return currentTicketId; }
+            current: function () { return { id: currentTicketId, wasViewed: currentTicketWasViewed }; },
+            viewedRows: function () {
+                return $('table.table tr.viewed-ticket').map(function () {
+                    return normalizeId($(this).attr('data-key') || $(this).find('td').first().text());
+                }).get();
+            }
         };
 
         console.log('[viewed] Скрипт инициализирован на', location.href);
