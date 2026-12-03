@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      1.4
+// @version      1.5
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает новые тикеты, которые открывали, но не отвечали. Куки viewedIds.
@@ -14,7 +14,6 @@
 (function () {
     'use strict';
 
-    // ---------- ждём jQuery ----------
     function waitForJQuery(cb, tries) {
         tries = tries || 0;
         if (window.jQuery) return cb(window.jQuery);
@@ -54,18 +53,15 @@
             setCookie('viewedIds', JSON.stringify(ids), 30);
         }
 
-        /* ========== Нормализация ID ========== */
         function normalizeId(id) {
             return String(id == null ? '' : id).trim().replace(/\s+/g, ' ');
         }
 
-        /* ========== Проверка: есть ли ID в куки ========== */
         function isViewed(rowId) {
             var id = normalizeId(rowId);
             return getViewedIds().indexOf(id) !== -1;
         }
 
-        /* ========== Поиск строки таблицы по ID ========== */
         function findRowById(rowId) {
             var id = normalizeId(rowId);
             var $row = $('table.table tr[data-key="' + id + '"]');
@@ -90,7 +86,7 @@
             $closeBtn.before($wrap);
         }
 
-        /* ========== 1. Клик по новому тикету ========== */
+        /* ========== 1. Клик по тикету ========== */
         $(document).on('click', 'tr.newMessage', function () {
             var $row = $(this);
             var rowId = normalizeId(
@@ -103,7 +99,7 @@
             $('#ignoreViewed').prop('checked', false);
 
             console.log('[viewed] КЛИК ПО ТИКЕТУ → rowId =', rowId);
-            console.log('[viewed] data("rowId") в модалке =', $('#ticketModal').data('rowId'));
+            console.log('[viewed] currentTicketId =', currentTicketId);
             console.log('[viewed] Уже в viewedIds:', isViewed(rowId));
             console.log('[viewed] viewedIds сейчас:', getViewedIds());
         });
@@ -115,17 +111,30 @@
 
             console.log('[viewed] Клик по кнопке в модалке:', btnText);
 
-            if (btnText.indexOf('отправить') === -1) return; // не та кнопка
+            if (btnText.indexOf('отправить') === -1) return;
 
             var $m = $('#ticketModal');
             $m.data('sent', true);
 
-            // Берём rowId из data, а если там пусто — из глобальной переменной
-            var rowId = $m.data('rowId');
+            // Сначала глобальная переменная, потом data
+            var rowId = currentTicketId;
             if (rowId === undefined || rowId === null || rowId === '') {
-                rowId = currentTicketId;
+                rowId = $m.data('rowId');
             }
-            console.log('[viewed] rowId при отправке =', rowId);
+            console.log('[viewed] rowId при отправке (до резерва) =', rowId);
+
+            // Резерв: если rowId всё ещё null — ищем активную строку
+            if (rowId === undefined || rowId === null || rowId === '') {
+                var $active = $('table.table tr.selected, table.table tr.active, table.table tr.info, table.table tr.success').first();
+                if (!$active.length) {
+                    $active = $('table.table tr[data-key]').first();
+                }
+                if ($active.length) {
+                    rowId = normalizeId($active.attr('data-key') || $active.find('td').first().text());
+                    currentTicketId = rowId;
+                    console.log('[viewed] Резервный rowId =', rowId);
+                }
+            }
 
             if (rowId === undefined || rowId === null || rowId === '') {
                 console.warn('[viewed] rowId не найден — ID не будет удалён');
@@ -141,14 +150,12 @@
             console.log('[viewed] viewedIds до отправки:', ids);
             console.log('[viewed] Ищем rowId в viewedIds:', rowId, '→ индекс', idx);
 
-            // Удаляем ID из куки, если он там был
             if (idx !== -1) {
                 ids.splice(idx, 1);
                 saveViewedIds(ids);
                 console.log('[viewed] ID удалён из viewedIds при отправке');
             } else {
                 console.log('[viewed] ID не найден в viewedIds — пробуем аварийный поиск');
-                // Аварийный вариант: найти ID по тексту первой ячейки открытой строки
                 var $openedRow = $('table.table tr.newMessage').filter(function () {
                     return normalizeId($(this).find('td').first().text()) === rowId;
                 });
@@ -167,7 +174,6 @@
                 }
             }
 
-            // Снимаем класс со строки
             findRowById(rowId).removeClass('viewed-ticket');
 
             console.log('[viewed] Отправить → sent = true | ignore =', ignore);
@@ -178,10 +184,9 @@
         $(document).on('click', '#ticketModal button.close', function () {
             var $m = $('#ticketModal');
             var sent  = $m.data('sent');
-            var rowId = $m.data('rowId');
-
+            var rowId = currentTicketId;
             if (rowId === undefined || rowId === null || rowId === '') {
-                rowId = currentTicketId;
+                rowId = $m.data('rowId');
             }
 
             if (rowId === undefined || rowId === null || rowId === '') {
@@ -274,7 +279,7 @@
             observer.observe(document.body, { childList: true, subtree: true });
         });
 
-        /* ========== 7. Отладка из консоли ========== */
+        /* ========== 7. Отладка ========== */
         window.viewedDebug = {
             all: function () { return getViewedIds(); },
             has: function (id) { return isViewed(id); },
