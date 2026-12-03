@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      1.7
+// @version      1.8
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает новые тикеты, которые открывали, но не отвечали. Куки viewedIds.
 // @author       you
-// @match        https://lk.intelsib.ru/*
+// @match        https://lk.intelsib.ru*
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
@@ -62,7 +62,6 @@
             });
         }
 
-        /* ========== Дамп строки таблицы ========== */
         function dumpRow($row) {
             if (!$row || !$row.length) return 'строка не найдена';
             var attrs = {};
@@ -79,6 +78,23 @@
                 dataAttrs: attrs,
                 isViewedTicket: $row.hasClass('viewed-ticket')
             };
+        }
+
+        /* ========== Удаление ID из куки (централизованно) ========== */
+        function removeIdFromViewed(rowId, reason) {
+            var id = normalizeId(rowId);
+            if (!id) { console.warn('[viewed] removeIdFromViewed: пустой ID'); return false; }
+            var ids = getViewedIds();
+            var idx = ids.indexOf(id);
+            if (idx === -1) {
+                console.log('[viewed] removeIdFromViewed: ID', id, 'не найден в viewedIds (', reason, ')');
+                return false;
+            }
+            ids.splice(idx, 1);
+            saveViewedIds(ids);
+            findRowById(id).removeClass('viewed-ticket');
+            console.log('[viewed] ✅ ID', id, 'удалён из viewedIds. Причина:', reason);
+            return true;
         }
 
         /* ========== 0. Галочка в модалке ========== */
@@ -111,19 +127,36 @@
             console.log('rowId:', rowId);
             console.log('был подсвечен (viewed-ticket):', wasViewed);
             console.log('currentTicketId:', currentTicketId);
-            console.log('data("rowId") в модалке:', $('#ticketModal').data('rowId'));
             console.log('есть в viewedIds:', isViewed(rowId));
             console.log('viewedIds сейчас:', getViewedIds());
             console.log('дамп строки:', dumpRow($row));
             console.groupEnd();
         });
 
-        /* ========== 2. Кнопка «Отправить» ========== */
+        /* ========== 2a. Перехват отправки формы в модалке ========== */
+        $(document).on('submit', '#ticketModal form', function () {
+            console.log('[viewed] ▶ SUBMIT формы в модалке');
+            var rowId = currentTicketId || $('#ticketModal').data('rowId');
+            if (rowId) {
+                removeIdFromViewed(rowId, 'submit формы');
+            } else {
+                console.warn('[viewed] submit: rowId не найден');
+            }
+        });
+
+        /* ========== 2b. Клик по любой кнопке в модалке (отладка) ========== */
         $(document).on('click', '#ticketModal button, #ticketModal input[type="submit"], #ticketModal input[type="button"], #ticketModal a', function () {
             var $btn = $(this);
-            var btnText = ($btn.text() || $btn.val() || '').trim().toLowerCase();
+            var btnText = ($btn.text() || $btn.val() || '').trim();
+            var tag = $btn.prop('tagName');
+            var cls = $btn.attr('class') || '(нет)';
 
-            if (btnText.indexOf('отправить') === -1) return;
+            console.log('[viewed] клик по кнопке в модалке:', { text: btnText, tag: tag, class: cls, type: $btn.attr('type') });
+
+            if (btnText.toLowerCase().indexOf('отправить') === -1) {
+                console.log('[viewed] это не «Отправить» — пропуск (но submit формы всё равно поймается)');
+                return;
+            }
 
             var $m = $('#ticketModal');
             $m.data('sent', true);
@@ -135,14 +168,12 @@
                 source = 'data("rowId")';
             }
 
-            console.group('[viewed] ▶ ОТПРАВКА');
-            console.log('кнопка:', btnText);
+            console.group('[viewed] ▶ ОТПРАВКА (по кнопке)');
             console.log('rowId:', rowId, '(источник:', source + ')');
             console.log('currentTicketId:', currentTicketId);
             console.log('data("rowId"):', $m.data('rowId'));
             console.log('открытый тикет был подсвечен:', currentTicketWasViewed);
 
-            // Резерв
             if (rowId === undefined || rowId === null || rowId === '') {
                 var $active = $('table.table tr.selected, table.table tr.active, table.table tr.info, table.table tr.success').first();
                 if (!$active.length) $active = $('table.table tr[data-key]').first();
@@ -160,40 +191,10 @@
                 return;
             }
 
-            rowId = normalizeId(rowId);
-            var ignore = $('#ignoreViewed').prop('checked');
-            var ids = getViewedIds();
-            var idx = ids.indexOf(rowId);
-
-            console.log('viewedIds до отправки:', ids);
-            console.log('ищем rowId в viewedIds:', rowId, '→ индекс:', idx);
-            console.log('дамп строки по rowId:', dumpRow(findRowById(rowId)));
-
-            if (idx !== -1) {
-                ids.splice(idx, 1);
-                saveViewedIds(ids);
-                console.log('✅ ID удалён из viewedIds');
-            } else {
-                console.log('⚠ ID не найден в viewedIds — пробуем аварийный поиск');
-                var $openedRow = $('table.table tr.newMessage').filter(function () {
-                    return normalizeId($(this).find('td').first().text()) === rowId;
-                });
-                if ($openedRow.length) {
-                    var altId = normalizeId($openedRow.attr('data-key') || $openedRow.find('td').first().text());
-                    var altIdx = ids.indexOf(altId);
-                    if (altIdx !== -1) {
-                        ids.splice(altIdx, 1);
-                        saveViewedIds(ids);
-                        console.log('✅ Аварийно удалили ID:', altId);
-                    } else {
-                        console.log('❌ Аварийный ID тоже не найден:', altId);
-                    }
-                } else {
-                    console.log('❌ Открытая строка newMessage не найдена');
-                }
+            var removed = removeIdFromViewed(rowId, 'кнопка «Отправить»');
+            if (!removed) {
+                console.log('[viewed] ID не был в viewedIds — возможно, уже удалён через submit');
             }
-
-            findRowById(rowId).removeClass('viewed-ticket');
             console.log('куки после отправки:', getCookie('viewedIds'));
             console.groupEnd();
         });
@@ -224,7 +225,6 @@
             console.log('открытый тикет был подсвечен:', currentTicketWasViewed);
             console.log('был в viewedIds:', idx !== -1);
             console.log('viewedIds до закрытия:', ids);
-            console.log('дамп строки:', dumpRow(findRowById(rowId)));
 
             if (ignore) {
                 if (idx !== -1) { ids.splice(idx, 1); saveViewedIds(ids); }
@@ -234,7 +234,12 @@
                 if (idx === -1) { ids.push(rowId); saveViewedIds(ids); console.log('✅ Добавили в viewedIds'); }
                 else { console.log('уже был в viewedIds, повторно не добавляем'); }
             } else {
-                if (idx !== -1) { ids.splice(idx, 1); saveViewedIds(ids); }
+                // sent === true — страховка: удаляем, если вдруг остался
+                if (idx !== -1) {
+                    ids.splice(idx, 1);
+                    saveViewedIds(ids);
+                    console.log('✅ Страховка: ID удалён при закрытии (sent === true)');
+                }
                 console.log('ответили → ничего не добавляем');
             }
 
@@ -301,7 +306,6 @@
                     return normalizeId($(this).attr('data-key') || $(this).find('td').first().text());
                 }).get();
             },
-            /* Полный дамп состояния */
             dump: function () {
                 console.group('[viewed] D U M P');
                 console.log('location:', location.href);
@@ -314,13 +318,10 @@
                 console.log('галочка ignoreViewed:', $('#ignoreViewed').prop('checked'));
                 console.log('строк с классом viewed-ticket:', $('table.table tr.viewed-ticket').length);
                 var rows = [];
-                $('table.table tr[data-key]').each(function () {
-                    rows.push(dumpRow($(this)));
-                });
+                $('table.table tr[data-key]').each(function () { rows.push(dumpRow($(this))); });
                 console.table(rows);
                 console.groupEnd();
             },
-            /* Трассировка конкретного ID */
             trace: function (id) {
                 var norm = normalizeId(id);
                 var ids = getViewedIds();
@@ -333,10 +334,31 @@
                 if ($row.length) console.log('дамп строки:', dumpRow($row));
                 console.log('currentTicketId совпадает:', currentTicketId === norm);
                 console.groupEnd();
+            },
+            /* Почему ID может оставаться в куки */
+            why: function (id) {
+                var norm = normalizeId(id);
+                var ids = getViewedIds();
+                var idx = ids.indexOf(norm);
+                var $row = findRowById(norm);
+                console.group('[viewed] WHY ' + norm);
+                console.log('1. Есть в viewedIds?', idx !== -1, '(индекс', idx + ')');
+                console.log('2. Строка найдена?', $row.length > 0);
+                if ($row.length) {
+                    console.log('   классы строки:', $row.attr('class'));
+                    console.log('   data-key:', $row.attr('data-key'));
+                    console.log('   первая ячейка:', normalizeId($row.find('td').first().text()));
+                }
+                console.log('3. currentTicketId:', currentTicketId, '| совпадает?', currentTicketId === norm);
+                console.log('4. data("rowId") в модалке:', $('#ticketModal').data('rowId'));
+                console.log('5. data("sent"):', $('#ticketModal').data('sent'));
+                console.log('6. Галочка ignoreViewed:', $('#ignoreViewed').prop('checked'));
+                console.log('7. Модалка открыта?', $('#ticketModal').is(':visible'));
+                console.groupEnd();
             }
         };
 
         console.log('[viewed] Скрипт инициализирован на', location.href);
-        console.log('[viewed] Доступна отладка: viewedDebug.dump(), viewedDebug.trace(id), viewedDebug.viewedRows()');
+        console.log('[viewed] Отладка: viewedDebug.dump(), viewedDebug.trace(id), viewedDebug.why(id)');
     });
 })();
