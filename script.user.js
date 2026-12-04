@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных и «в работе» тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      2.3
+// @version      2.4
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты: жёлтый — просмотрен, но не отвечен; голубой — «в работе».
@@ -30,6 +30,7 @@
         var currentTicketId = null;
         var currentTicketWasViewed = false;
         var currentTicketIsNew = false;
+        var modalWasProcessed = false; // ★ защита от двойного срабатывания при закрытии
 
         /* ========== Куки ========== */
         function getCookie(name) {
@@ -192,6 +193,7 @@
             currentTicketId = rowId;
             currentTicketWasViewed = wasViewed;
             currentTicketIsNew = isNew;
+            modalWasProcessed = false; // ★ сбрасываем флаг при открытии нового тикета
 
             $('#ticketModal').data('sent', false).data('rowId', rowId);
             $('#ignoreViewed').prop('checked', false);
@@ -220,13 +222,11 @@
 
             if (checked) {
                 addIdToInProgress(rowId, 'галочка «В работе»');
-                // ★ Если тикет новый — добавляем и в viewedIds (жёлтый приоритет)
                 if (currentTicketIsNew) {
                     addIdToViewed(rowId, 'галочка «В работе» + новый тикет');
                 }
             } else {
                 removeIdFromInProgress(rowId, 'снята галочка «В работе»');
-                // viewedIds не трогаем — если тикет был жёлтым, он останется жёлтым
             }
             highlightTickets();
         });
@@ -282,25 +282,30 @@
             console.groupEnd();
         });
 
-        /* ========== 4. Закрытие ========== */
-        $(document).on('click', '#ticketModal button.close', function () {
-            var $m = $('#ticketModal');
-            var sent = $m.data('sent');
+        /* ========== 4. ★ Обработчик закрытия модалки (любым способом) ========== */
+        function processModalClose(source) {
+            if (modalWasProcessed) {
+                console.log('[viewed] ▶ ЗАКРЫТИЕ (' + source + ') — уже обработано, пропуск');
+                return;
+            }
+
             var rowId = currentTicketId;
             if (rowId === undefined || rowId === null || rowId === '') {
-                rowId = $m.data('rowId');
+                rowId = $('#ticketModal').data('rowId');
             }
             if (rowId === undefined || rowId === null || rowId === '') {
-                console.log('[viewed] ▶ ЗАКРЫТИЕ — rowId не найден, пропуск');
+                console.log('[viewed] ▶ ЗАКРЫТИЕ (' + source + ') — rowId не найден, пропуск');
                 return;
             }
 
             rowId = normalizeId(rowId);
+            var sent = $('#ticketModal').data('sent');
             var ignore = $('#ignoreViewed').prop('checked');
             var inProgress = $('#inProgressMark').prop('checked');
 
-            console.group('[viewed] ▶ ЗАКРЫТИЕ');
+            console.group('[viewed] ▶ ЗАКРЫТИЕ (' + source + ')');
             console.log('sent:', sent, '| rowId:', rowId, '| ignore:', ignore, '| inProgress:', inProgress);
+            console.log('currentTicketIsNew:', currentTicketIsNew);
 
             if (ignore) {
                 removeIdFromViewed(rowId, 'закрытие с «Не отмечать»');
@@ -309,9 +314,7 @@
                 removeIdFromViewed(rowId, 'ответили');
                 removeIdFromInProgress(rowId, 'ответили');
             } else if (inProgress) {
-                // «В работе» — добавляем в inProgressIds
-                addIdToInProgress(rowId, 'закрытие с галочкой «В работе»');
-                // ★ Если тикет новый — добавляем и в viewedIds (жёлтый приоритет)
+                addIdToInProgress(rowId, 'закрытие с «В работе»');
                 if (currentTicketIsNew) {
                     addIdToViewed(rowId, 'закрытие с «В работе» + новый тикет');
                 }
@@ -326,8 +329,48 @@
             console.log('viewedIds после закрытия:', getViewedIds());
             console.log('inProgressIds после закрытия:', getInProgressIds());
             console.groupEnd();
+
+            modalWasProcessed = true; // ★ помечаем, что закрытие обработано
             highlightTickets();
+        }
+
+        // 4a. Клик по крестику — вызываем processModalClose
+        $(document).on('click', '#ticketModal button.close, #ticketModal .close, #ticketModal [data-dismiss="modal"]', function () {
+            console.log('[viewed] клик по крестику модалки');
+            processModalClose('крестик');
         });
+
+        // 4b. Bootstrap-событие закрытия (Bootstrap 3/4)
+        $(document).on('hidden.bs.modal', '#ticketModal', function () {
+            processModalClose('hidden.bs.modal');
+        });
+
+        // 4c. MutationObserver — если модалка скрылась не через Bootstrap
+        // (например, изменился style display: none или убрали класс in/show)
+        var modalObserver = new MutationObserver(function (mutations) {
+            mutations.forEach(function (m) {
+                if (m.target && m.target.id === 'ticketModal') {
+                    var $m = $(m.target);
+                    var isHidden = !$m.is(':visible');
+                    if (isHidden) {
+                        processModalClose('MutationObserver (скрылась)');
+                    }
+                }
+            });
+        });
+
+        // Наблюдаем за атрибутами модалки (style, class)
+        function startModalObserver() {
+            var modalEl = document.getElementById('ticketModal');
+            if (modalEl) {
+                modalObserver.observe(modalEl, { attributes: true, attributeFilter: ['style', 'class'] });
+                console.log('[viewed] MutationObserver на #ticketModal запущен');
+            } else {
+                // модалки ещё нет — ждём
+                setTimeout(startModalObserver, 1000);
+            }
+        }
+        startModalObserver();
 
         /* ========== 5. Подсветка (viewed имеет приоритет) ========== */
         function highlightTickets() {
@@ -376,48 +419,43 @@
             clear: function () { saveViewedIds([]); saveInProgressIds([]); return []; },
             rawViewed: function () { return getCookie('viewedIds'); },
             rawInProgress: function () { return getCookie('inProgressIds'); },
-            current: function () { return { id: currentTicketId, wasViewed: currentTicketWasViewed, isNew: currentTicketIsNew }; },
+            current: function () { return { id: currentTicketId, wasViewed: currentTicketWasViewed, isNew: currentTicketIsNew, processed: modalWasProcessed }; },
+            removeViewed: function (id) { return removeIdFromViewed(id, 'вручную через отладку'); },
+            removeInProgress: function (id) { return removeIdFromInProgress(id, 'вручную через отладку'); },
+            addViewed: function (id) { return addIdToViewed(id, 'вручную через отладку'); },
+            addInProgress: function (id) { return addIdToInProgress(id, 'вручную через отладку'); },
+            findRow: function (id) { return findRowById(id); },
             dump: function () {
                 console.group('[viewed] D U M P');
                 console.log('viewedIds:', getViewedIds());
                 console.log('inProgressIds:', getInProgressIds());
                 console.log('currentTicketId:', currentTicketId);
                 console.log('currentTicketIsNew:', currentTicketIsNew);
+                console.log('modalWasProcessed:', modalWasProcessed);
                 var rows = [];
                 $('table.table tr[data-key]').each(function () { rows.push(dumpRow($(this))); });
                 console.table(rows);
                 console.groupEnd();
             },
-            removeViewed: function (id) {
+            why: function (id) {
                 var norm = normalizeId(id);
                 var ids = getViewedIds();
                 var idx = ids.indexOf(norm);
-                if (idx !== -1) {
-                    ids.splice(idx, 1);
-                    saveViewedIds(ids);
-                    findRowById(norm).removeClass('viewed-ticket');
-                    console.log('[viewed] ✅ ID', norm, 'удалён ТОЛЬКО из viewedIds');
-                    return true;
+                var $row = findRowById(norm);
+                console.group('[viewed] WHY ' + norm);
+                console.log('1. Есть в viewedIds?', idx !== -1, '(индекс', idx + ')');
+                console.log('2. Есть в inProgressIds?', isInProgress(norm));
+                console.log('3. Строка найдена?', $row.length > 0);
+                if ($row.length) {
+                    console.log('   классы:', $row.attr('class'));
+                    console.log('   newMessage?', $row.hasClass('newMessage'));
                 }
-                console.log('[viewed] ID', norm, 'не найден в viewedIds');
-                return false;
-            },
-            removeInProgress: function (id) {
-                var norm = normalizeId(id);
-                var ids = getInProgressIds();
-                var idx = ids.indexOf(norm);
-                if (idx !== -1) {
-                    ids.splice(idx, 1);
-                    saveInProgressIds(ids);
-                    findRowById(norm).removeClass('in-progress-ticket');
-                    console.log('[viewed] ✅ ID', norm, 'удалён ТОЛЬКО из inProgressIds');
-                    return true;
-                }
-                console.log('[viewed] ID', norm, 'не найден в inProgressIds');
-                return false;
+                console.log('4. currentTicketId:', currentTicketId, '| совпадает?', currentTicketId === norm);
+                console.log('5. modalWasProcessed:', modalWasProcessed);
+                console.groupEnd();
             }
         };
 
-        console.log('[viewed] Скрипт v2.3 инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v2.4 инициализирован. Отладка: viewedDebug.dump()');
     });
 })();
