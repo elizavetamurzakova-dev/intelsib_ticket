@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      1.9
+// @version      2.0
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает новые тикеты, которые открывали, но не отвечали. Куки viewedIds.
@@ -29,6 +29,7 @@
         /* ========== Состояние ========== */
         var currentTicketId = null;
         var currentTicketWasViewed = false;
+        var currentTicketIsNew = false; // ★ новый флаг: тикет был newMessage
 
         /* ========== Куки ========== */
         function getCookie(name) {
@@ -76,7 +77,8 @@
                 'data-key': $row.attr('data-key') || '(нет)',
                 firstTdText: normalizeId($row.find('td').first().text()),
                 dataAttrs: attrs,
-                isViewedTicket: $row.hasClass('viewed-ticket')
+                isViewedTicket: $row.hasClass('viewed-ticket'),
+                isNewMessage: $row.hasClass('newMessage')
             };
         }
 
@@ -111,7 +113,7 @@
             $closeBtn.before($wrap);
         }
 
-        /* ========== 1. Клик по любой строке таблицы (запоминаем ID) ========== */
+        /* ========== 1. Клик по строке таблицы ========== */
         $(document).on('click', 'table.table tr', function (e) {
             var $row = $(this);
             if (!$row.find('td').length) return; // пропускаем заголовки и пустые строки
@@ -122,19 +124,22 @@
                 return;
             }
 
+            var isNew = $row.hasClass('newMessage');       // ★ новый ли тикет
             var wasViewed = $row.hasClass('viewed-ticket');
 
             currentTicketId = rowId;
             currentTicketWasViewed = wasViewed;
+            currentTicketIsNew = isNew;                    // ★ сохраняем флаг
 
             $('#ticketModal').data('sent', false).data('rowId', rowId);
             $('#ignoreViewed').prop('checked', false);
 
             console.group('[viewed] ▶ КЛИК ПО СТРОКЕ');
             console.log('rowId:', rowId);
+            console.log('класс newMessage:', isNew);
             console.log('был подсвечен (viewed-ticket):', wasViewed);
             console.log('currentTicketId:', currentTicketId);
-            console.log('data("rowId") в модалке:', $('#ticketModal').data('rowId'));
+            console.log('currentTicketIsNew:', currentTicketIsNew);
             console.log('есть в viewedIds:', isViewed(rowId));
             console.log('viewedIds сейчас:', getViewedIds());
             console.log('дамп строки:', dumpRow($row));
@@ -180,6 +185,7 @@
             console.group('[viewed] ▶ ОТПРАВКА (по кнопке)');
             console.log('rowId:', rowId, '(источник:', source + ')');
             console.log('currentTicketId:', currentTicketId);
+            console.log('currentTicketIsNew:', currentTicketIsNew);
             console.log('data("rowId"):', $m.data('rowId'));
             console.log('открытый тикет был подсвечен:', currentTicketWasViewed);
 
@@ -220,6 +226,7 @@
 
             console.group('[viewed] ▶ ЗАКРЫТИЕ');
             console.log('sent:', sent, '| rowId:', rowId, '(источник:', source + ')', '| ignore:', ignore);
+            console.log('currentTicketIsNew:', currentTicketIsNew);
             console.log('открытый тикет был подсвечен:', currentTicketWasViewed);
             console.log('был в viewedIds:', idx !== -1);
             console.log('viewedIds до закрытия:', ids);
@@ -229,9 +236,21 @@
                 findRowById(rowId).removeClass('viewed-ticket');
                 console.log('галочка стоит → ID не отмечается');
             } else if (sent === false) {
-                if (idx === -1) { ids.push(rowId); saveViewedIds(ids); console.log('✅ Добавили в viewedIds'); }
-                else { console.log('уже был в viewedIds, повторно не добавляем'); }
+                // ★ Добавляем в куки ТОЛЬКО если тикет был новым (newMessage)
+                // или если он уже был в viewedIds (тогда он просто остаётся)
+                if (currentTicketIsNew) {
+                    if (idx === -1) {
+                        ids.push(rowId);
+                        saveViewedIds(ids);
+                        console.log('✅ Новый тикет, не ответили → добавили в viewedIds');
+                    } else {
+                        console.log('уже был в viewedIds, повторно не добавляем');
+                    }
+                } else {
+                    console.log('⏭ Тикет НЕ новый (нет newMessage) → в viewedIds не добавляем');
+                }
             } else {
+                // sent === true — страховка
                 if (idx !== -1) {
                     ids.splice(idx, 1);
                     saveViewedIds(ids);
@@ -297,7 +316,7 @@
             clear: function () { saveViewedIds([]); return []; },
             raw: function () { return getCookie('viewedIds'); },
             findRow: function (id) { return findRowById(id); },
-            current: function () { return { id: currentTicketId, wasViewed: currentTicketWasViewed }; },
+            current: function () { return { id: currentTicketId, wasViewed: currentTicketWasViewed, isNew: currentTicketIsNew }; },
             viewedRows: function () {
                 return $('table.table tr.viewed-ticket').map(function () {
                     return normalizeId($(this).attr('data-key') || $(this).find('td').first().text());
@@ -309,6 +328,7 @@
                 console.log('куки viewedIds (raw):', getCookie('viewedIds'));
                 console.log('viewedIds (parsed):', getViewedIds());
                 console.log('currentTicketId:', currentTicketId);
+                console.log('currentTicketIsNew:', currentTicketIsNew);
                 console.log('currentTicketWasViewed:', currentTicketWasViewed);
                 console.log('data("rowId"):', $('#ticketModal').data('rowId'));
                 console.log('data("sent"):', $('#ticketModal').data('sent'));
@@ -344,6 +364,7 @@
                     console.log('   классы строки:', $row.attr('class'));
                     console.log('   data-key:', $row.attr('data-key'));
                     console.log('   первая ячейка:', normalizeId($row.find('td').first().text()));
+                    console.log('   newMessage?', $row.hasClass('newMessage'));
                 }
                 console.log('3. currentTicketId:', currentTicketId, '| совпадает?', currentTicketId === norm);
                 console.log('4. data("rowId") в модалке:', $('#ticketModal').data('rowId'));
