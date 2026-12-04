@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных и «в работе» тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      2.2
+// @version      2.3
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты: жёлтый — просмотрен, но не отвечен; голубой — «в работе».
@@ -105,6 +105,21 @@
             return true;
         }
 
+        function addIdToViewed(rowId, reason) {
+            var id = normalizeId(rowId);
+            if (!id) return false;
+            var ids = getViewedIds();
+            if (ids.indexOf(id) !== -1) {
+                console.log('[viewed] ID', id, 'уже в viewedIds');
+                return false;
+            }
+            ids.push(id);
+            saveViewedIds(ids);
+            findRowById(id).addClass('viewed-ticket');
+            console.log('[viewed] ✅ ID', id, 'добавлен в viewedIds. Причина:', reason);
+            return true;
+        }
+
         function addIdToInProgress(rowId, reason) {
             var id = normalizeId(rowId);
             if (!id) return false;
@@ -201,14 +216,17 @@
                 console.warn('[viewed] inProgressMark: rowId не найден');
                 return;
             }
-            console.log('[viewed] inProgressMark →', checked, '| rowId:', rowId);
+            console.log('[viewed] inProgressMark →', checked, '| rowId:', rowId, '| isNew:', currentTicketIsNew);
 
             if (checked) {
                 addIdToInProgress(rowId, 'галочка «В работе»');
-                // ★ НЕ удаляем из viewedIds — viewed имеет приоритет,
-                // и если тикет был жёлтым, он останется жёлтым
+                // ★ Если тикет новый — добавляем и в viewedIds (жёлтый приоритет)
+                if (currentTicketIsNew) {
+                    addIdToViewed(rowId, 'галочка «В работе» + новый тикет');
+                }
             } else {
                 removeIdFromInProgress(rowId, 'снята галочка «В работе»');
+                // viewedIds не трогаем — если тикет был жёлтым, он останется жёлтым
             }
             highlightTickets();
         });
@@ -285,26 +303,21 @@
             console.log('sent:', sent, '| rowId:', rowId, '| ignore:', ignore, '| inProgress:', inProgress);
 
             if (ignore) {
-                // «Не отмечать» снимает оба статуса
                 removeIdFromViewed(rowId, 'закрытие с «Не отмечать»');
                 removeIdFromInProgress(rowId, 'закрытие с «Не отмечать»');
             } else if (sent === true) {
-                // ответили → убираем оба статуса
                 removeIdFromViewed(rowId, 'ответили');
                 removeIdFromInProgress(rowId, 'ответили');
             } else if (inProgress) {
-                // «В работе» — добавляем в inProgressIds.
-                // ★ viewedIds НЕ трогаем: если тикет там был — он останется жёлтым (приоритет)
+                // «В работе» — добавляем в inProgressIds
                 addIdToInProgress(rowId, 'закрытие с галочкой «В работе»');
-            } else {
-                // не ответили и не в работе → в viewedIds, только если новый
+                // ★ Если тикет новый — добавляем и в viewedIds (жёлтый приоритет)
                 if (currentTicketIsNew) {
-                    var ids = getViewedIds();
-                    if (ids.indexOf(rowId) === -1) {
-                        ids.push(rowId);
-                        saveViewedIds(ids);
-                        console.log('✅ Новый тикет, не ответили → добавили в viewedIds');
-                    }
+                    addIdToViewed(rowId, 'закрытие с «В работе» + новый тикет');
+                }
+            } else {
+                if (currentTicketIsNew) {
+                    addIdToViewed(rowId, 'не ответили + новый тикет');
                 } else {
                     console.log('⏭ Не новый тикет → в viewedIds не добавляем');
                 }
@@ -326,7 +339,6 @@
                 var key = normalizeId($row.data('key') || $row.find('td').first().text());
 
                 if (viewedIds.indexOf(key) !== -1) {
-                    // ★ приоритет: viewed перекрывает in-progress
                     $row.addClass('viewed-ticket').removeClass('in-progress-ticket');
                 } else if (inProgressIds.indexOf(key) !== -1) {
                     $row.addClass('in-progress-ticket').removeClass('viewed-ticket');
@@ -338,10 +350,8 @@
 
         /* ========== 6. CSS (viewed идёт после in-progress) ========== */
         $('<style>').text(
-            // «в работе» — голубой (базовый)
             'table.table tr.in-progress-ticket > td { background-color: #cce5ff !important; }' +
             'table.table tr.in-progress-ticket:hover > td { background-color: #99caff !important; }' +
-            // «просмотрен, не отвечен» — жёлтый, объявлен ПОСЛЕ, чтобы перекрывать голубой
             'table.table tr.viewed-ticket > td { background-color: #fff3cd !important; }' +
             'table.table tr.viewed-ticket:hover > td { background-color: #ffe69c !important; }' +
             '.ignore-viewed-wrap, .in-progress-wrap { user-select: none; }'
@@ -380,6 +390,6 @@
             }
         };
 
-        console.log('[viewed] Скрипт v2.2 инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v2.3 инициализирован. Отладка: viewedDebug.dump()');
     });
 })();
