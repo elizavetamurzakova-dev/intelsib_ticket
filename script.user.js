@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных и «в работе» тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      2.4
+// @version      2.5
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты: жёлтый — просмотрен, но не отвечен; голубой — «в работе».
@@ -30,7 +30,14 @@
         var currentTicketId = null;
         var currentTicketWasViewed = false;
         var currentTicketIsNew = false;
-        var modalWasProcessed = false; // ★ защита от двойного срабатывания при закрытии
+        var modalWasProcessed = false;
+
+        /* ========== Проверка: открыта ли модалка ========== */
+        function isModalOpen() {
+            var $m = $('#ticketModal');
+            if (!$m.length) return false;
+            return $m.is(':visible');
+        }
 
         /* ========== Куки ========== */
         function getCookie(name) {
@@ -180,6 +187,12 @@
 
         /* ========== 1. Клик по строке таблицы ========== */
         $(document).on('click', 'table.table tr', function (e) {
+            // ★ если модалка открыта — не фиксируем клики по таблице
+            if (isModalOpen()) {
+                console.log('[viewed] клик по строке проигнорирован: модалка #ticketModal открыта');
+                return;
+            }
+
             var $row = $(this);
             if (!$row.find('td').length) return;
 
@@ -193,7 +206,7 @@
             currentTicketId = rowId;
             currentTicketWasViewed = wasViewed;
             currentTicketIsNew = isNew;
-            modalWasProcessed = false; // ★ сбрасываем флаг при открытии нового тикета
+            modalWasProcessed = false;
 
             $('#ticketModal').data('sent', false).data('rowId', rowId);
             $('#ignoreViewed').prop('checked', false);
@@ -282,7 +295,7 @@
             console.groupEnd();
         });
 
-        /* ========== 4. ★ Обработчик закрытия модалки (любым способом) ========== */
+        /* ========== 4. Обработчик закрытия модалки ========== */
         function processModalClose(source) {
             if (modalWasProcessed) {
                 console.log('[viewed] ▶ ЗАКРЫТИЕ (' + source + ') — уже обработано, пропуск');
@@ -330,49 +343,42 @@
             console.log('inProgressIds после закрытия:', getInProgressIds());
             console.groupEnd();
 
-            modalWasProcessed = true; // ★ помечаем, что закрытие обработано
+            modalWasProcessed = true;
             highlightTickets();
         }
 
-        // 4a. Клик по крестику — вызываем processModalClose
         $(document).on('click', '#ticketModal button.close, #ticketModal .close, #ticketModal [data-dismiss="modal"]', function () {
             console.log('[viewed] клик по крестику модалки');
             processModalClose('крестик');
         });
 
-        // 4b. Bootstrap-событие закрытия (Bootstrap 3/4)
         $(document).on('hidden.bs.modal', '#ticketModal', function () {
             processModalClose('hidden.bs.modal');
         });
 
-        // 4c. MutationObserver — если модалка скрылась не через Bootstrap
-        // (например, изменился style display: none или убрали класс in/show)
         var modalObserver = new MutationObserver(function (mutations) {
             mutations.forEach(function (m) {
                 if (m.target && m.target.id === 'ticketModal') {
                     var $m = $(m.target);
-                    var isHidden = !$m.is(':visible');
-                    if (isHidden) {
+                    if (!$m.is(':visible')) {
                         processModalClose('MutationObserver (скрылась)');
                     }
                 }
             });
         });
 
-        // Наблюдаем за атрибутами модалки (style, class)
         function startModalObserver() {
             var modalEl = document.getElementById('ticketModal');
             if (modalEl) {
                 modalObserver.observe(modalEl, { attributes: true, attributeFilter: ['style', 'class'] });
                 console.log('[viewed] MutationObserver на #ticketModal запущен');
             } else {
-                // модалки ещё нет — ждём
                 setTimeout(startModalObserver, 1000);
             }
         }
         startModalObserver();
 
-        /* ========== 5. Подсветка (viewed имеет приоритет) ========== */
+        /* ========== 5. Подсветка ========== */
         function highlightTickets() {
             var viewedIds = getViewedIds();
             var inProgressIds = getInProgressIds();
@@ -391,7 +397,7 @@
             });
         }
 
-        /* ========== 6. CSS (viewed идёт после in-progress) ========== */
+        /* ========== 6. CSS ========== */
         $('<style>').text(
             'table.table tr.in-progress-ticket > td { background-color: #cce5ff !important; }' +
             'table.table tr.in-progress-ticket:hover > td { background-color: #99caff !important; }' +
@@ -420,6 +426,7 @@
             rawViewed: function () { return getCookie('viewedIds'); },
             rawInProgress: function () { return getCookie('inProgressIds'); },
             current: function () { return { id: currentTicketId, wasViewed: currentTicketWasViewed, isNew: currentTicketIsNew, processed: modalWasProcessed }; },
+            isModalOpen: function () { return isModalOpen(); },
             removeViewed: function (id) { return removeIdFromViewed(id, 'вручную через отладку'); },
             removeInProgress: function (id) { return removeIdFromInProgress(id, 'вручную через отладку'); },
             addViewed: function (id) { return addIdToViewed(id, 'вручную через отладку'); },
@@ -432,6 +439,7 @@
                 console.log('currentTicketId:', currentTicketId);
                 console.log('currentTicketIsNew:', currentTicketIsNew);
                 console.log('modalWasProcessed:', modalWasProcessed);
+                console.log('модалка открыта:', isModalOpen());
                 var rows = [];
                 $('table.table tr[data-key]').each(function () { rows.push(dumpRow($(this))); });
                 console.table(rows);
@@ -452,10 +460,11 @@
                 }
                 console.log('4. currentTicketId:', currentTicketId, '| совпадает?', currentTicketId === norm);
                 console.log('5. modalWasProcessed:', modalWasProcessed);
+                console.log('6. Модалка открыта?', isModalOpen());
                 console.groupEnd();
             }
         };
 
-        console.log('[viewed] Скрипт v2.4 инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v2.5 инициализирован. Отладка: viewedDebug.dump()');
     });
 })();
