@@ -387,6 +387,34 @@
                 $('table.table tr[data-key]').each(function () { rows.push(dumpRow($(this))); });
                 console.table(rows);
                 console.groupEnd();
+            },
+            removeViewed: function (id) {
+                var norm = normalizeId(id);
+                var ids = getViewedIds();
+                var idx = ids.indexOf(norm);
+                if (idx !== -1) {
+                    ids.splice(idx, 1);
+                    saveViewedIds(ids);
+                    findRowById(norm).removeClass('viewed-ticket');
+                    console.log('[viewed] ✅ ID', norm, 'удалён ТОЛЬКО из viewedIds');
+                    return true;
+                }
+                console.log('[viewed] ID', norm, 'не найден в viewedIds');
+                return false;
+            },
+            removeInProgress: function (id) {
+                var norm = normalizeId(id);
+                var ids = getInProgressIds();
+                var idx = ids.indexOf(norm);
+                if (idx !== -1) {
+                    ids.splice(idx, 1);
+                    saveInProgressIds(ids);
+                    findRowById(norm).removeClass('in-progress-ticket');
+                    console.log('[viewed] ✅ ID', norm, 'удалён ТОЛЬКО из inProgressIds');
+                    return true;
+                }
+                console.log('[viewed] ID', norm, 'не найден в inProgressIds');
+                return false;
             }
         };
 
