@@ -319,9 +319,16 @@
             var isExp = isExperimentTitle(data.ticketTitle) || isExperimentTitle(data.projectName);
             var columnId = isExp ? YG_COLUMN_EXP : YG_COLUMN_NEW;
 
+            var today = new Date();
+            today.setHours(23, 59, 59, 999); // дедлайн — конец сегодняшнего дня
+
             var body = {
                 title: title,
-                columnId: columnId
+                columnId: columnId,
+                deadline: {
+                    deadline: today.getTime(), // timestamp в миллисекундах
+                    withTime: false            // без конкретного времени, просто дата
+                }
             };
             if (YG_ASSIGNED_ID) body.assigned = [YG_ASSIGNED_ID];
 
