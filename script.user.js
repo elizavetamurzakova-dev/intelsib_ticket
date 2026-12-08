@@ -1,14 +1,16 @@
 // ==UserScript==
-// @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов
+// @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      2.8
+// @version      3.0
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
-// @description  Подсвечивает тикеты: жёлтый — просмотрен; голубой — «в работе»; фиолетовый — повторяющаяся задача.
+// @description  Подсвечивает тикеты и создаёт задачи в YouGile при взятии в работу.
 // @author       you
 // @match        https://lk.intelsib.ru/*
 // @run-at       document-idle
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @connect      ru.yougile.com
 // ==/UserScript==
 
 (function () {
@@ -31,6 +33,13 @@
         var currentTicketWasViewed = false;
         var currentTicketIsNew = false;
         var modalWasProcessed = false;
+
+        /* ========== YouGile: конфигурация ========== */
+        var YG_API = 'https://ru.yougile.com/api-v2';
+        var YG_COLUMN_NEW = '3890c18b-78d3-4c0c-80a8-d4e349026560'; // Новые
+        var YG_COLUMN_EXP = '10a5a44a-6047-41e1-9099-69bdd712e230'; // Эксперименты (не забывать добавлять в работы ВА!)
+        var YG_BOARD = '309fb985-4719-46b4-aa80-ae0568759b0d';      // доска
+        var YG_ASSIGNED_ID = GM_getValue('yg_user_id', null);        // ваш userId в YouGile (необязательно)
 
         /* ========== Проверка: открыта ли модалка ========== */
         function isModalOpen() {
@@ -194,6 +203,158 @@
             return true;
         }
 
+        /* ========== YouGile: получение ключа ========== */
+        function getYouGileKey() {
+            var key = GM_getValue('yg_api_key', null);
+            if (!key) {
+                key = prompt('Введите API-ключ YouGile (он сохранится локально в Tampermonkey):');
+                if (key) {
+                    GM_setValue('yg_api_key', key.trim());
+                    key = key.trim();
+                }
+            }
+            return key;
+        }
+
+        /* ========== YouGile: определение A/B-теста ========== */
+        function isExperimentTitle(title) {
+            if (!title) return false;
+            var patterns = [
+                /a\s*\/\s*b/i,
+                /а\s*\/\s*б/i,
+                /a\s*\/\s*b\s*\/\s*c/i,
+                /а\s*\/\s*б\s*\/\s*в/i,
+                /эксперимент/i
+            ];
+            for (var i = 0; i < patterns.length; i++) {
+                if (patterns[i].test(title)) return true;
+            }
+            return false;
+        }
+
+        /* ========== YouGile: получение данных из модалки ========== */
+        function getModalData() {
+            var $m = $('#ticketModal');
+            var ticketId = '';
+            var projectName = '';
+            var ticketTitle = '';
+
+            // ID тикета
+            var $idRow = $m.find('div.modal-body tr').filter(function () {
+                var txt = $(this).find('td').first().text().trim();
+                return txt === 'ID' || txt.toLowerCase() === 'id';
+            }).first();
+            if ($idRow.length) {
+                var $tds = $idRow.find('td');
+                if ($tds.length >= 2) ticketId = $tds.eq(1).text().trim();
+                else ticketId = $idRow.text().replace(/^\s*ID\s*:?\s*/i, '').trim();
+            }
+
+            // Проект
+            var $projRow = $m.find('div.modal-body tr').filter(function () {
+                return $(this).find('td').first().text().trim() === 'Проект';
+            }).first();
+            if ($projRow.length) {
+                var $p = $projRow.find('td');
+                if ($p.length >= 2) projectName = $p.eq(1).text().trim();
+                else projectName = $projRow.text().replace(/^\s*Проект\s*:?\s*/i, '').trim();
+            }
+
+            // Название тикета — h2 с текстом "Тикет"
+            var $h2 = $m.find('h2').filter(function () {
+                return $(this).text().indexOf('Тикет') !== -1;
+            }).first();
+            if ($h2.length) {
+                ticketTitle = $h2.text().replace(/Тикет\s*[№#:]?\s*/i, '').trim();
+            }
+            if (!ticketTitle) {
+                ticketTitle = $m.find('.modal-title, .modal-header h4').first().text().trim();
+            }
+
+            return { ticketId: ticketId, projectName: projectName, ticketTitle: ticketTitle };
+        }
+
+        /* ========== YouGile: создание задачи ========== */
+        var ygCreating = {};
+
+        function createYouGileTask(rowId, reason) {
+            var created = GM_getValue('yg_created_' + rowId, null);
+            if (created) {
+                console.log('[yougile] задача для тикета', rowId, 'уже создана:', created);
+                return;
+            }
+            if (ygCreating[rowId]) {
+                console.log('[yougile] создание для', rowId, 'уже в процессе');
+                return;
+            }
+
+            var key = getYouGileKey();
+            if (!key) {
+                console.warn('[yougile] нет API-ключа — создание задачи отменено');
+                return;
+            }
+
+            var data = getModalData();
+            if (!data.ticketTitle && !data.ticketId) {
+                console.warn('[yougile] не удалось получить данные тикета из модалки');
+                return;
+            }
+
+            var parts = [];
+            if (data.ticketId) parts.push(data.ticketId);
+            if (data.projectName) parts.push(data.projectName);
+            if (data.ticketTitle) parts.push(data.ticketTitle);
+            var title = parts.join(' — ');
+            if (!title) title = 'Тикет ' + rowId;
+
+            var isExp = isExperimentTitle(data.ticketTitle) || isExperimentTitle(data.projectName);
+            var columnId = isExp ? YG_COLUMN_EXP : YG_COLUMN_NEW;
+
+            var body = {
+                title: title,
+                columnId: columnId,
+                boardId: YG_BOARD
+            };
+            if (YG_ASSIGNED_ID) body.assigned = [YG_ASSIGNED_ID];
+
+            console.group('[yougile] ▶ СОЗДАНИЕ ЗАДАЧИ');
+            console.log('rowId:', rowId, '| reason:', reason);
+            console.log('данные тикета:', data);
+            console.log('название задачи:', title);
+            console.log('A/B-тест?', isExp, '→ колонка:', isExp ? 'Эксперименты' : 'Новые');
+            console.log('assigned:', body.assigned || '(не задан)');
+            console.log('body:', body);
+            console.groupEnd();
+
+            ygCreating[rowId] = true;
+
+            fetch(YG_API + '/tasks', {
+                method: 'POST',
+                headers: {
+                    'Authorization': 'Bearer ' + key,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(body)
+            })
+            .then(function (r) {
+                return r.text().then(function (txt) {
+                    var json = null;
+                    try { json = JSON.parse(txt); } catch (e) {}
+                    if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + txt);
+                    return json;
+                });
+            })
+            .then(function (res) {
+                console.log('[yougile] ✅ Задача создана:', res);
+                if (res && res.id) GM_setValue('yg_created_' + rowId, res.id);
+                delete ygCreating[rowId];
+            })
+            .catch(function (err) {
+                console.error('[yougile] ❌ Ошибка создания задачи:', err);
+                delete ygCreating[rowId];
+            });
+        }
+
         /* ========== 0. Галочки в модалке ========== */
         function ensureCheckboxes() {
             var $closeBtn = $('#ticketModal button.close').first();
@@ -284,6 +445,7 @@
                 if (currentTicketIsNew) {
                     addIdToViewed(rowId, 'галочка «В работе» + новый тикет');
                 }
+                createYouGileTask(rowId, 'галочка «В работе»');
             } else {
                 removeIdFromInProgress(rowId, 'снята галочка «В работе»');
             }
@@ -313,7 +475,6 @@
             console.log('[viewed] ▶ SUBMIT формы в модалке');
             var rowId = currentTicketId || $('#ticketModal').data('rowId');
             if (rowId) {
-                // ★ удаляем только viewed. inProgress и recurring НЕ трогаем
                 removeIdFromViewed(rowId, 'submit формы');
             } else {
                 console.warn('[viewed] submit: rowId не найден');
@@ -350,9 +511,7 @@
                 return;
             }
 
-            // ★ удаляем только viewed. inProgress и recurring НЕ трогаем
             removeIdFromViewed(rowId, 'кнопка «Отправить»');
-            // ★ галочки inProgressMark и recurringMark НЕ сбрасываем
 
             console.log('viewedIds после отправки:', getViewedIds());
             console.log('inProgressIds после отправки (не тронуты):', getInProgressIds());
@@ -387,17 +546,13 @@
             console.log('currentTicketIsNew:', currentTicketIsNew);
 
             if (ignore) {
-                // «Не отмечать» снимает viewed и in-progress, но НЕ трогает recurring
                 removeIdFromViewed(rowId, 'закрытие с «Не отмечать»');
                 removeIdFromInProgress(rowId, 'закрытие с «Не отмечать»');
                 console.log('recurringIds не тронуты (повторяемость — отдельный статус)');
             } else if (sent === true) {
-                // ответили → убираем только viewed, inProgress и recurring остаются
                 removeIdFromViewed(rowId, 'ответили');
-                // ★ inProgress и recurring НЕ трогаем — пользователь сам снимет галочки
                 console.log('inProgressIds и recurringIds не тронуты (снимаются только вручную)');
             } else {
-                // не ответили
                 if (recurring) {
                     addIdToRecurring(rowId, 'закрытие с «Повторяющаяся»');
                 }
@@ -545,9 +700,30 @@
                 console.log('5. currentTicketId:', currentTicketId, '| совпадает?', currentTicketId === norm);
                 console.log('6. modalWasProcessed:', modalWasProcessed);
                 console.groupEnd();
+            },
+            yougileKey: function () {
+                var k = GM_getValue('yg_api_key', null);
+                return k ? k.slice(0, 8) + '…' + k.slice(-4) : '(не задан)';
+            },
+            setYouGileKey: function () {
+                GM_setValue('yg_api_key', '');
+                return getYouGileKey();
+            },
+            testYouGile: function () { return getModalData(); },
+            setAssignee: function (id) {
+                GM_setValue('yg_user_id', id);
+                YG_ASSIGNED_ID = id;
+                return id;
+            },
+            resetCreated: function () {
+                if (currentTicketId) GM_setValue('yg_created_' + currentTicketId, '');
+                return 'сброшено для ' + currentTicketId;
+            },
+            testCreate: function (rowId) {
+                createYouGileTask(rowId || currentTicketId || 'test', 'ручной тест');
             }
         };
 
-        console.log('[viewed] Скрипт v2.8 инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v3.0 (с YouGile) инициализирован. Отладка: viewedDebug.dump()');
     });
 })();
