@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      3.5
+// @version      3.6
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты и создаёт задачи в YouGile при взятии в работу.
@@ -287,11 +287,6 @@
         var ygCreating = {};
 
         function createYouGileTask(rowId, reason) {
-            var created = GM_getValue('yg_created_' + rowId, null);
-            if (created) {
-                console.log('[yougile] задача для тикета', rowId, 'уже создана:', created);
-                return;
-            }
             if (ygCreating[rowId]) {
                 console.log('[yougile] создание для', rowId, 'уже в процессе');
                 return;
