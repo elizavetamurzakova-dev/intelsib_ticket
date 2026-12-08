@@ -1,20 +1,27 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      3.0
+// @version      3.1
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты и создаёт задачи в YouGile при взятии в работу.
 // @author       you
 // @match        https://lk.intelsib.ru/*
 // @run-at       document-idle
-// @grant        GM_getValue
-// @grant        GM_setValue
+// @grant        none
 // @connect      ru.yougile.com
 // ==/UserScript==
 
 (function () {
     'use strict';
+
+    /* ========== Совместимый слой: GM_* или localStorage ========== */
+    var GM_getValue = (typeof GM_getValue === 'function') ? GM_getValue : function (k, d) {
+        try { var v = localStorage.getItem('tm_' + k); return v == null ? d : v; } catch (e) { return d; }
+    };
+    var GM_setValue = (typeof GM_setValue === 'function') ? GM_setValue : function (k, v) {
+        try { localStorage.setItem('tm_' + k, v); } catch (e) {}
+    };
 
     function waitForJQuery(cb, tries) {
         tries = tries || 0;
@@ -207,7 +214,7 @@
         function getYouGileKey() {
             var key = GM_getValue('yg_api_key', null);
             if (!key) {
-                key = prompt('Введите API-ключ YouGile (он сохранится локально в Tampermonkey):');
+                key = prompt('Введите API-ключ YouGile (он сохранится локально):');
                 if (key) {
                     GM_setValue('yg_api_key', key.trim());
                     key = key.trim();
@@ -239,7 +246,6 @@
             var projectName = '';
             var ticketTitle = '';
 
-            // ID тикета
             var $idRow = $m.find('div.modal-body tr').filter(function () {
                 var txt = $(this).find('td').first().text().trim();
                 return txt === 'ID' || txt.toLowerCase() === 'id';
@@ -250,7 +256,6 @@
                 else ticketId = $idRow.text().replace(/^\s*ID\s*:?\s*/i, '').trim();
             }
 
-            // Проект
             var $projRow = $m.find('div.modal-body tr').filter(function () {
                 return $(this).find('td').first().text().trim() === 'Проект';
             }).first();
@@ -260,7 +265,6 @@
                 else projectName = $projRow.text().replace(/^\s*Проект\s*:?\s*/i, '').trim();
             }
 
-            // Название тикета — h2 с текстом "Тикет"
             var $h2 = $m.find('h2').filter(function () {
                 return $(this).text().indexOf('Тикет') !== -1;
             }).first();
@@ -614,7 +618,7 @@
             var inProgressIds = getInProgressIds();
             var recurringIds = getRecurringIds();
 
-            $('table.table.table-striped.table-bordered.table-hover tr[data-key]').each(function () {
+            $('table.table tr[data-key]').each(function () {
                 var $row = $(this);
                 var key = normalizeId($row.data('key') || $row.find('td').first().text());
 
@@ -724,6 +728,6 @@
             }
         };
 
-        console.log('[viewed] Скрипт v3.0 (с YouGile) инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v3.1 (localStorage fallback) инициализирован. Отладка: viewedDebug.dump()');
     });
 })();
