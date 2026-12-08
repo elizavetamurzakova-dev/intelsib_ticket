@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      3.4
+// @version      3.5
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты и создаёт задачи в YouGile при взятии в работу.
@@ -561,9 +561,12 @@
             console.log('currentTicketIsNew:', currentTicketIsNew);
 
             if (ignore) {
-                removeIdFromViewed(rowId, 'закрытие с «Не отмечать»');
-                removeIdFromInProgress(rowId, 'закрытие с «Не отмечать»');
-                console.log('recurringIds не тронуты (повторяемость — отдельный статус)');
+                if (currentTicketWasViewed) {
+                    console.log('[viewed] «Не отмечать»: тикет уже был в viewedIds — оставляем');
+                } else {
+                    console.log('[viewed] «Не отмечать»: тикет не был в viewedIds — ничего не делаем');
+                }
+                console.log('viewedIds и inProgressIds не тронуты (удаление только при отправке или вручную)');
             } else if (sent === true) {
                 removeIdFromViewed(rowId, 'ответили');
                 console.log('inProgressIds и recurringIds не тронуты (снимаются только вручную)');
