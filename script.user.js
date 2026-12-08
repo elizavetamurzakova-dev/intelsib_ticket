@@ -313,7 +313,7 @@
             if (data.ticketId) parts.push(data.ticketId);
             if (data.projectName) parts.push(data.projectName);
             if (data.ticketTitle) parts.push(data.ticketTitle);
-            var title = parts.join(' — ');
+            var title = parts.join(' ');
             if (!title) title = 'Тикет ' + rowId;
 
             var isExp = isExperimentTitle(data.ticketTitle) || isExperimentTitle(data.projectName);
