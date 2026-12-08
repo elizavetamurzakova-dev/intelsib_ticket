@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов
 // @namespace    https://lk.intelsib.ru/
-// @version      2.6
+// @version      2.8
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты: жёлтый — просмотрен; голубой — «в работе»; фиолетовый — повторяющаяся задача.
@@ -219,7 +219,6 @@
                 $closeBtn.before($wrap2);
             }
 
-            // ★ новая галочка «Повторяющаяся задача»
             if (!$('#ticketModal .recurring-wrap').length) {
                 var $wrap3 = $(
                     '<label class="recurring-wrap" style="display:inline-flex;align-items:center;gap:6px;margin-right:10px;font-weight:normal;cursor:pointer;">' +
@@ -257,11 +256,11 @@
             $('#ticketModal').data('sent', false).data('rowId', rowId);
             $('#ignoreViewed').prop('checked', false);
             $('#inProgressMark').prop('checked', wasInProgress);
-            $('#recurringMark').prop('checked', wasRecurring); // ★
+            $('#recurringMark').prop('checked', wasRecurring);
 
             console.group('[viewed] ▶ КЛИК ПО СТРОКЕ');
             console.log('rowId:', rowId);
-            console.log('newMessage:', isNew, '| viewed-ticket:', wasViewed, '| in-progress-ticket:', wasInProgress, '| recurring-ticket:', wasRecurring);
+            console.log('newMessage:', isNew, '| viewed:', wasViewed, '| in-progress:', wasInProgress, '| recurring:', wasRecurring);
             console.log('currentTicketId:', currentTicketId);
             console.log('viewedIds:', getViewedIds());
             console.log('inProgressIds:', getInProgressIds());
@@ -314,9 +313,8 @@
             console.log('[viewed] ▶ SUBMIT формы в модалке');
             var rowId = currentTicketId || $('#ticketModal').data('rowId');
             if (rowId) {
+                // ★ удаляем только viewed. inProgress и recurring НЕ трогаем
                 removeIdFromViewed(rowId, 'submit формы');
-                removeIdFromInProgress(rowId, 'submit формы');
-                removeIdFromRecurring(rowId, 'submit формы');
             } else {
                 console.warn('[viewed] submit: rowId не найден');
             }
@@ -352,15 +350,13 @@
                 return;
             }
 
+            // ★ удаляем только viewed. inProgress и recurring НЕ трогаем
             removeIdFromViewed(rowId, 'кнопка «Отправить»');
-            removeIdFromInProgress(rowId, 'кнопка «Отправить»');
-            removeIdFromRecurring(rowId, 'кнопка «Отправить»');
-            $('#inProgressMark').prop('checked', false);
-            $('#recurringMark').prop('checked', false);
+            // ★ галочки inProgressMark и recurringMark НЕ сбрасываем
 
             console.log('viewedIds после отправки:', getViewedIds());
-            console.log('inProgressIds после отправки:', getInProgressIds());
-            console.log('recurringIds после отправки:', getRecurringIds());
+            console.log('inProgressIds после отправки (не тронуты):', getInProgressIds());
+            console.log('recurringIds после отправки (не тронуты):', getRecurringIds());
             console.groupEnd();
         });
 
@@ -391,15 +387,17 @@
             console.log('currentTicketIsNew:', currentTicketIsNew);
 
             if (ignore) {
+                // «Не отмечать» снимает viewed и in-progress, но НЕ трогает recurring
                 removeIdFromViewed(rowId, 'закрытие с «Не отмечать»');
                 removeIdFromInProgress(rowId, 'закрытие с «Не отмечать»');
-                removeIdFromRecurring(rowId, 'закрытие с «Не отмечать»');
+                console.log('recurringIds не тронуты (повторяемость — отдельный статус)');
             } else if (sent === true) {
+                // ответили → убираем только viewed, inProgress и recurring остаются
                 removeIdFromViewed(rowId, 'ответили');
-                removeIdFromInProgress(rowId, 'ответили');
-                removeIdFromRecurring(rowId, 'ответили');
+                // ★ inProgress и recurring НЕ трогаем — пользователь сам снимет галочки
+                console.log('inProgressIds и recurringIds не тронуты (снимаются только вручную)');
             } else {
-                // ★ «Повторяющаяся» имеет приоритет над «В работе»
+                // не ответили
                 if (recurring) {
                     addIdToRecurring(rowId, 'закрытие с «Повторяющаяся»');
                 }
@@ -550,6 +548,6 @@
             }
         };
 
-        console.log('[viewed] Скрипт v2.6 инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v2.8 инициализирован. Отладка: viewedDebug.dump()');
     });
 })();
