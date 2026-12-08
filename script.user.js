@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      3.2
+// @version      3.3
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты и создаёт задачи в YouGile при взятии в работу.
@@ -321,8 +321,7 @@
 
             var body = {
                 title: title,
-                columnId: columnId,
-                boardId: YG_BOARD
+                columnId: columnId
             };
             if (YG_ASSIGNED_ID) body.assigned = [YG_ASSIGNED_ID];
 
