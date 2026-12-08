@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      3.1
+// @version      3.2
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты и создаёт задачи в YouGile при взятии в работу.
@@ -246,30 +246,35 @@
             var projectName = '';
             var ticketTitle = '';
 
-            var $idRow = $m.find('div.modal-body tr').filter(function () {
-                var txt = $(this).find('td').first().text().trim();
-                return txt === 'ID' || txt.toLowerCase() === 'id';
-            }).first();
-            if ($idRow.length) {
-                var $tds = $idRow.find('td');
-                if ($tds.length >= 2) ticketId = $tds.eq(1).text().trim();
-                else ticketId = $idRow.text().replace(/^\s*ID\s*:?\s*/i, '').trim();
-            }
+            // ID и Проект: ищем строку, где th = "ID" / "Проект", значение — в соседней td
+            $m.find('tr').each(function () {
+                var $tr = $(this);
+                var $th = $tr.find('th').first();
+                if (!$th.length) return;
+                var label = $th.text().trim().toLowerCase();
+                var $td = $tr.find('td').first();
+                var value = $td.length ? $td.text().trim() : '';
 
-            var $projRow = $m.find('div.modal-body tr').filter(function () {
-                return $(this).find('td').first().text().trim() === 'Проект';
-            }).first();
-            if ($projRow.length) {
-                var $p = $projRow.find('td');
-                if ($p.length >= 2) projectName = $p.eq(1).text().trim();
-                else projectName = $projRow.text().replace(/^\s*Проект\s*:?\s*/i, '').trim();
-            }
+                if (label === 'id' && !ticketId) {
+                    ticketId = value || $tr.text().replace(/^\s*ID\s*/i, '').trim();
+                }
+                if (label === 'проект' && !projectName) {
+                    projectName = value || $tr.text().replace(/^\s*Проект\s*/i, '').trim();
+                }
+            });
 
+            // Название тикета: h2 с текстом "Тикет: ..."
             var $h2 = $m.find('h2').filter(function () {
                 return $(this).text().indexOf('Тикет') !== -1;
             }).first();
             if ($h2.length) {
-                ticketTitle = $h2.text().replace(/Тикет\s*[№#:]?\s*/i, '').trim();
+                var raw = $h2.text().trim();
+                ticketTitle = raw.replace(/^Тикет\s*[№#:]?\s*/i, '').trim();
+            }
+
+            if (!ticketTitle) {
+                var $subject = $m.find('.ticketSubject').first();
+                if ($subject.length) ticketTitle = $subject.text().trim();
             }
             if (!ticketTitle) {
                 ticketTitle = $m.find('.modal-title, .modal-header h4').first().text().trim();
@@ -728,6 +733,6 @@
             }
         };
 
-        console.log('[viewed] Скрипт v3.1 (localStorage fallback) инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v3.2 (с YouGile) инициализирован. Отладка: viewedDebug.dump()');
     });
 })();
