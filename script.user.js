@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      3.6
+// @version      3.7
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты и создаёт задачи в YouGile при взятии в работу.
@@ -47,6 +47,7 @@
         var YG_COLUMN_EXP = '10a5a44a-6047-41e1-9099-69bdd712e230'; // Эксперименты (не забывать добавлять в работы ВА!)
         var YG_BOARD = '309fb985-4719-46b4-aa80-ae0568759b0d';      // доска
         var YG_ASSIGNED_ID = GM_getValue('yg_user_id', null);        // ваш userId в YouGile (необязательно)
+        var YG_CREATED_TTL_MINUTES = 2;                              // ★ защита от быстрых повторных нажатий (минуты)
 
         /* ========== Проверка: открыта ли модалка ========== */
         function isModalOpen() {
@@ -223,6 +224,32 @@
             return key;
         }
 
+        /* ========== YouGile: проверка, создавалась ли задача (TTL = минуты) ========== */
+        function getCreatedInfo(rowId) {
+            var createdId = GM_getValue('yg_created_' + rowId, '');
+            var createdAt = parseInt(GM_getValue('yg_created_at_' + rowId, '0'), 10) || 0;
+            if (!createdId) return null;
+            return { id: createdId, at: createdAt };
+        }
+
+        function wasYouGileTaskCreated(rowId) {
+            var info = getCreatedInfo(rowId);
+            if (!info) return false;
+            if (!YG_CREATED_TTL_MINUTES || YG_CREATED_TTL_MINUTES <= 0) return true; // никогда не протухает
+            var ageMs = Date.now() - info.at;
+            var ttlMs = YG_CREATED_TTL_MINUTES * 60 * 1000;
+            if (ageMs > ttlMs) {
+                console.log('[yougile] задача для', rowId, 'создана', Math.round(ageMs / 60000), 'мин назад — TTL истёк, можно создать заново');
+                return false;
+            }
+            return true;
+        }
+
+        function markYouGileTaskCreated(rowId, taskId) {
+            GM_setValue('yg_created_' + rowId, taskId);
+            GM_setValue('yg_created_at_' + rowId, String(Date.now()));
+        }
+
         /* ========== YouGile: определение A/B-теста ========== */
         function isExperimentTitle(title) {
             if (!title) return false;
@@ -246,7 +273,6 @@
             var projectName = '';
             var ticketTitle = '';
 
-            // ID и Проект: ищем строку, где th = "ID" / "Проект", значение — в соседней td
             $m.find('tr').each(function () {
                 var $tr = $(this);
                 var $th = $tr.find('th').first();
@@ -263,7 +289,6 @@
                 }
             });
 
-            // Название тикета: h2 с текстом "Тикет: ..."
             var $h2 = $m.find('h2').filter(function () {
                 return $(this).text().indexOf('Тикет') !== -1;
             }).first();
@@ -289,6 +314,14 @@
         function createYouGileTask(rowId, reason) {
             if (ygCreating[rowId]) {
                 console.log('[yougile] создание для', rowId, 'уже в процессе');
+                return;
+            }
+
+            // ★ Проверка: задача уже создавалась недавно (в пределах TTL)?
+            if (wasYouGileTaskCreated(rowId)) {
+                var info = getCreatedInfo(rowId);
+                var ageSec = info.at ? Math.round((Date.now() - info.at) / 1000) : '?';
+                console.log('[yougile] ⏭ задача для', rowId, 'создана', ageSec, 'сек назад (id:', info.id + ') — пропуск (защита от быстрых повторных нажатий)');
                 return;
             }
 
@@ -356,7 +389,7 @@
             })
             .then(function (res) {
                 console.log('[yougile] ✅ Задача создана:', res);
-                if (res && res.id) GM_setValue('yg_created_' + rowId, res.id);
+                if (res && res.id) markYouGileTaskCreated(rowId, res.id);
                 delete ygCreating[rowId];
             })
             .catch(function (err) {
@@ -455,6 +488,7 @@
                 if (currentTicketIsNew) {
                     addIdToViewed(rowId, 'галочка «В работе» + новый тикет');
                 }
+                // createYouGileTask сам проверит TTL (2 минуты) и не создаст дубликат
                 createYouGileTask(rowId, 'галочка «В работе»');
             } else {
                 removeIdFromInProgress(rowId, 'снята галочка «В работе»');
@@ -728,15 +762,35 @@
                 YG_ASSIGNED_ID = id;
                 return id;
             },
-            resetCreated: function () {
-                if (currentTicketId) GM_setValue('yg_created_' + currentTicketId, '');
-                return 'сброшено для ' + currentTicketId;
+            resetCreated: function (rowId) {
+                var id = rowId || currentTicketId;
+                if (!id) return 'rowId не задан';
+                GM_setValue('yg_created_' + id, '');
+                GM_setValue('yg_created_at_' + id, '');
+                return 'сброшено для ' + id;
+            },
+            createdInfo: function (rowId) {
+                var id = rowId || currentTicketId;
+                if (!id) return 'rowId не задан';
+                var info = getCreatedInfo(id);
+                if (!info) return { created: false };
+                return {
+                    created: true,
+                    taskId: info.id,
+                    at: new Date(info.at).toLocaleString(),
+                    ageSeconds: Math.round((Date.now() - info.at) / 1000),
+                    willSkip: wasYouGileTaskCreated(id)
+                };
+            },
+            setCreatedTTL: function (minutes) {
+                YG_CREATED_TTL_MINUTES = Number(minutes) || 0;
+                return 'YG_CREATED_TTL_MINUTES = ' + YG_CREATED_TTL_MINUTES;
             },
             testCreate: function (rowId) {
                 createYouGileTask(rowId || currentTicketId || 'test', 'ручной тест');
             }
         };
 
-        console.log('[viewed] Скрипт v3.2 (с YouGile) инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v3.7 (с YouGile, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован. Отладка: viewedDebug.dump()');
     });
 })();
