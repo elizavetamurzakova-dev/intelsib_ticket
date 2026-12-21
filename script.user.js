@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      3.7
+// @version      3.9
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
-// @description  Подсвечивает тикеты и создаёт задачи в YouGile при взятии в работу.
+// @description  Подсвечивает тикеты, создаёт задачи в YouGile при взятии в работу и завершает их при закрытии тикета.
 // @author       you
 // @match        https://lk.intelsib.ru/*
 // @run-at       document-idle
@@ -47,7 +47,7 @@
         var YG_COLUMN_EXP = '10a5a44a-6047-41e1-9099-69bdd712e230'; // Эксперименты (не забывать добавлять в работы ВА!)
         var YG_BOARD = '309fb985-4719-46b4-aa80-ae0568759b0d';      // доска
         var YG_ASSIGNED_ID = GM_getValue('yg_user_id', null);        // ваш userId в YouGile (необязательно)
-        var YG_CREATED_TTL_MINUTES = 2;                              // ★ защита от быстрых повторных нажатий (минуты)
+        var YG_CREATED_TTL_MINUTES = 2;                              // защита от быстрых повторных нажатий (минуты)
 
         /* ========== Проверка: открыта ли модалка ========== */
         function isModalOpen() {
@@ -113,7 +113,8 @@
                 isViewedTicket: $row.hasClass('viewed-ticket'),
                 isInProgressTicket: $row.hasClass('in-progress-ticket'),
                 isRecurringTicket: $row.hasClass('recurring-ticket'),
-                isNewMessage: $row.hasClass('newMessage')
+                isNewMessage: $row.hasClass('newMessage'),
+                isNotActive: $row.hasClass('notActive')
             };
         }
 
@@ -211,6 +212,19 @@
             return true;
         }
 
+        /* ========== Очистка ID из всех кук (тикет закрыт) ========== */
+        function removeIdFromAllCookies(rowId, reason) {
+            var id = normalizeId(rowId);
+            if (!id) return [];
+            var removed = [];
+            if (removeIdFromViewed(id, reason)) removed.push('viewedIds');
+            if (removeIdFromInProgress(id, reason)) removed.push('inProgressIds');
+            if (removeIdFromRecurring(id, reason)) removed.push('recurringIds');
+            console.log('[viewed] 🧹 Очистка из всех кук для', id, '→ удалено из:', removed.length ? removed.join(', ') : '(нигде не было)');
+            findRowById(id).removeClass('viewed-ticket in-progress-ticket recurring-ticket');
+            return removed;
+        }
+
         /* ========== YouGile: получение ключа ========== */
         function getYouGileKey() {
             var key = GM_getValue('yg_api_key', null);
@@ -235,7 +249,7 @@
         function wasYouGileTaskCreated(rowId) {
             var info = getCreatedInfo(rowId);
             if (!info) return false;
-            if (!YG_CREATED_TTL_MINUTES || YG_CREATED_TTL_MINUTES <= 0) return true; // никогда не протухает
+            if (!YG_CREATED_TTL_MINUTES || YG_CREATED_TTL_MINUTES <= 0) return true;
             var ageMs = Date.now() - info.at;
             var ttlMs = YG_CREATED_TTL_MINUTES * 60 * 1000;
             if (ageMs > ttlMs) {
@@ -248,6 +262,10 @@
         function markYouGileTaskCreated(rowId, taskId) {
             GM_setValue('yg_created_' + rowId, taskId);
             GM_setValue('yg_created_at_' + rowId, String(Date.now()));
+        }
+
+        function wasYouGileTaskCompleted(rowId) {
+            return GM_getValue('yg_completed_' + rowId, '') === '1';
         }
 
         /* ========== YouGile: определение A/B-теста ========== */
@@ -317,7 +335,6 @@
                 return;
             }
 
-            // ★ Проверка: задача уже создавалась недавно (в пределах TTL)?
             if (wasYouGileTaskCreated(rowId)) {
                 var info = getCreatedInfo(rowId);
                 var ageSec = info.at ? Math.round((Date.now() - info.at) / 1000) : '?';
@@ -348,14 +365,14 @@
             var columnId = isExp ? YG_COLUMN_EXP : YG_COLUMN_NEW;
 
             var today = new Date();
-            today.setHours(23, 59, 59, 999); // дедлайн — конец сегодняшнего дня
+            today.setHours(23, 59, 59, 999);
 
             var body = {
                 title: title,
                 columnId: columnId,
                 deadline: {
-                    deadline: today.getTime(), // timestamp в миллисекундах
-                    withTime: false            // без конкретного времени, просто дата
+                    deadline: today.getTime(),
+                    withTime: false
                 }
             };
             if (YG_ASSIGNED_ID) body.assigned = [YG_ASSIGNED_ID];
@@ -395,6 +412,56 @@
             .catch(function (err) {
                 console.error('[yougile] ❌ Ошибка создания задачи:', err);
                 delete ygCreating[rowId];
+            });
+        }
+
+        /* ========== YouGile: завершение задачи (completed: true) ========== */
+        function completeYouGileTask(rowId, reason) {
+            var info = getCreatedInfo(rowId);
+            if (!info || !info.id) {
+                console.log('[yougile] complete: задача для', rowId, 'не создавалась — пропуск');
+                return;
+            }
+
+            if (wasYouGileTaskCompleted(rowId)) {
+                console.log('[yougile] complete: задача для', rowId, 'уже завершалась — пропуск');
+                return;
+            }
+
+            var key = getYouGileKey();
+            if (!key) {
+                console.warn('[yougile] complete: нет API-ключа — завершение отменено');
+                return;
+            }
+
+            console.group('[yougile] ▶ ЗАВЕРШЕНИЕ ЗАДАЧИ');
+            console.log('rowId:', rowId, '| taskId:', info.id, '| reason:', reason);
+            console.log('→ completed: true');
+            console.groupEnd();
+
+            fetch(YG_API + '/tasks/' + info.id, {
+                method: 'PUT',
+                headers: {
+                    'Authorization': 'Bearer ' + key,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ completed: true })
+            })
+            .then(function (r) {
+                return r.text().then(function (txt) {
+                    var json = null;
+                    try { json = JSON.parse(txt); } catch (e) {}
+                    if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + txt);
+                    return json;
+                });
+            })
+            .then(function (res) {
+                console.log('[yougile] ✅ Задача завершена:', res);
+                GM_setValue('yg_completed_' + rowId, '1');
+                GM_setValue('yg_completed_at_' + rowId, String(Date.now()));
+            })
+            .catch(function (err) {
+                console.error('[yougile] ❌ Ошибка завершения задачи:', err);
             });
         }
 
@@ -447,6 +514,16 @@
             var rowId = normalizeId($row.attr('data-key') || $row.find('td').first().text());
             if (!rowId) return;
 
+            // ★ Если тикет закрыт (notActive) — чистим куки и завершаем задачу
+            if ($row.hasClass('notActive')) {
+                console.log('[viewed] клик по закрытому тикету (notActive) — очистка и завершение');
+                removeIdFromAllCookies(rowId, 'клик по закрытому тикету');
+                if (!wasYouGileTaskCompleted(rowId)) {
+                    completeYouGileTask(rowId, 'клик по закрытому тикету');
+                }
+                return;
+            }
+
             var isNew = $row.hasClass('newMessage');
             var wasViewed = $row.hasClass('viewed-ticket');
             var wasInProgress = $row.hasClass('in-progress-ticket');
@@ -488,7 +565,6 @@
                 if (currentTicketIsNew) {
                     addIdToViewed(rowId, 'галочка «В работе» + новый тикет');
                 }
-                // createYouGileTask сам проверит TTL (2 минуты) и не создаст дубликат
                 createYouGileTask(rowId, 'галочка «В работе»');
             } else {
                 removeIdFromInProgress(rowId, 'снята галочка «В работе»');
@@ -589,6 +665,20 @@
             console.log('sent:', sent, '| rowId:', rowId, '| ignore:', ignore, '| inProgress:', inProgress, '| recurring:', recurring);
             console.log('currentTicketIsNew:', currentTicketIsNew);
 
+            // ★ Если тикет закрыт (notActive) — очищаем всё и завершаем задачу
+            var $row = findRowById(rowId);
+            if ($row.length && $row.hasClass('notActive')) {
+                console.log('[viewed] тикет', rowId, 'закрыт (notActive) → очистка всех кук + завершение задачи');
+                removeIdFromAllCookies(rowId, 'закрытие тикета (notActive)');
+                if (!wasYouGileTaskCompleted(rowId)) {
+                    completeYouGileTask(rowId, 'закрытие тикета (notActive)');
+                }
+                modalWasProcessed = true;
+                highlightTickets();
+                console.groupEnd();
+                return;
+            }
+
             if (ignore) {
                 if (currentTicketWasViewed) {
                     console.log('[viewed] «Не отмечать»: тикет уже был в viewedIds — оставляем');
@@ -655,7 +745,7 @@
         }
         startModalObserver();
 
-        /* ========== 5. Подсветка (приоритет: viewed > recurring > in-progress) ========== */
+        /* ========== 5. Подсветка + обработка notActive ========== */
         function highlightTickets() {
             var viewedIds = getViewedIds();
             var inProgressIds = getInProgressIds();
@@ -664,6 +754,18 @@
             $('table.table tr[data-key]').each(function () {
                 var $row = $(this);
                 var key = normalizeId($row.data('key') || $row.find('td').first().text());
+
+                // ★ Тикет закрыт (notActive) → удаляем из всех кук и завершаем задачу
+                if ($row.hasClass('notActive')) {
+                    if (viewedIds.indexOf(key) !== -1 || inProgressIds.indexOf(key) !== -1 || recurringIds.indexOf(key) !== -1) {
+                        removeIdFromAllCookies(key, 'тикет закрыт (notActive)');
+                        if (!wasYouGileTaskCompleted(key)) {
+                            completeYouGileTask(key, 'тикет закрыт (notActive)');
+                        }
+                    }
+                    $row.removeClass('viewed-ticket in-progress-ticket recurring-ticket');
+                    return;
+                }
 
                 if (viewedIds.indexOf(key) !== -1) {
                     $row.addClass('viewed-ticket').removeClass('in-progress-ticket recurring-ticket');
@@ -677,7 +779,7 @@
             });
         }
 
-        /* ========== 6. CSS (порядок: in-progress → recurring → viewed) ========== */
+        /* ========== 6. CSS ========== */
         $('<style>').text(
             'table.table tr.in-progress-ticket > td { background-color: #cce5ff !important; }' +
             'table.table tr.in-progress-ticket:hover > td { background-color: #99caff !important; }' +
@@ -743,6 +845,7 @@
                 if ($row.length) {
                     console.log('   классы:', $row.attr('class'));
                     console.log('   newMessage?', $row.hasClass('newMessage'));
+                    console.log('   notActive?', $row.hasClass('notActive'));
                 }
                 console.log('5. currentTicketId:', currentTicketId, '| совпадает?', currentTicketId === norm);
                 console.log('6. modalWasProcessed:', modalWasProcessed);
@@ -788,9 +891,31 @@
             },
             testCreate: function (rowId) {
                 createYouGileTask(rowId || currentTicketId || 'test', 'ручной тест');
+            },
+            completeTask: function (rowId) {
+                var id = rowId || currentTicketId;
+                completeYouGileTask(id, 'вручную через отладку');
+                return 'завершение запрошено для ' + id;
+            },
+            completedInfo: function (rowId) {
+                var id = rowId || currentTicketId;
+                return {
+                    completed: wasYouGileTaskCompleted(id),
+                    at: GM_getValue('yg_completed_at_' + id, '') ? new Date(parseInt(GM_getValue('yg_completed_at_' + id), 10)).toLocaleString() : null
+                };
+            },
+            resetCompleted: function (rowId) {
+                var id = rowId || currentTicketId;
+                GM_setValue('yg_completed_' + id, '');
+                GM_setValue('yg_completed_at_' + id, '');
+                return 'сброшено completed для ' + id;
+            },
+            removeAll: function (rowId) {
+                var id = rowId || currentTicketId;
+                return removeIdFromAllCookies(id, 'вручную через отладку');
             }
         };
 
-        console.log('[viewed] Скрипт v3.7 (с YouGile, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован. Отладка: viewedDebug.dump()');
+        console.log('[viewed] Скрипт v3.9 (notActive → очистка кук + завершение YouGile через completed: true, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
     });
 })();
