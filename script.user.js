@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      3.9
+// @version      4.0
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты, создаёт задачи в YouGile при взятии в работу и завершает их при закрытии тикета.
@@ -550,6 +550,45 @@
             console.groupEnd();
         });
 
+        /* ========== 1b. Клик по кнопке «глаз» (view?id=...) ========== */
+        $(document).on('click', 'a.btn.btn-primary[href*="/project/default/view?id="]', function (e) {
+            var $link = $(this);
+            var href = $link.attr('href') || '';
+            var m = href.match(/[?&]id=([^&]+)/);
+            var rowId = m ? normalizeId(decodeURIComponent(m[1])) : null;
+
+            if (!rowId) {
+                console.log('[viewed] клик по «глаз»: не удалось извлечь id из href:', href);
+                return;
+            }
+
+            var $row = $link.closest('tr');
+            if (!$row.length) $row = findRowById(rowId);
+
+            var isNew = $row.length ? $row.hasClass('newMessage') : false;
+            var wasViewed = $row.length ? $row.hasClass('viewed-ticket') : isViewed(rowId);
+            var wasInProgress = $row.length ? $row.hasClass('in-progress-ticket') : isInProgress(rowId);
+            var wasRecurring = $row.length ? $row.hasClass('recurring-ticket') : isRecurring(rowId);
+
+            currentTicketId = rowId;
+            currentTicketWasViewed = wasViewed;
+            currentTicketIsNew = isNew;
+            modalWasProcessed = false;
+
+            $('#ticketModal').data('sent', false).data('rowId', rowId);
+            $('#ignoreViewed').prop('checked', false);
+            $('#inProgressMark').prop('checked', wasInProgress);
+            $('#recurringMark').prop('checked', wasRecurring);
+
+            console.group('[viewed] ▶ КЛИК ПО «ГЛАЗ» (view?id=)');
+            console.log('rowId из href:', rowId);
+            console.log('newMessage:', isNew, '| viewed:', wasViewed, '| in-progress:', wasInProgress, '| recurring:', wasRecurring);
+            console.log('строка найдена:', $row.length > 0);
+            if ($row.length) console.log('дамп строки:', dumpRow($row));
+            console.log('currentTicketId:', currentTicketId);
+            console.groupEnd();
+        });
+
         /* ========== 2a. Галочка «В работе» ========== */
         $(document).on('change', '#inProgressMark', function () {
             var checked = $(this).prop('checked');
@@ -916,6 +955,6 @@
             }
         };
 
-        console.log('[viewed] Скрипт v3.9 (notActive → очистка кук + завершение YouGile через completed: true, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
+        console.log('[viewed] Скрипт v4.0 (notActive → очистка кук + завершение YouGile, «глаз» → viewedIds для новых, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
     });
 })();
