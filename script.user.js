@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      4.0
+// @version      4.1
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты, создаёт задачи в YouGile при взятии в работу и завершает их при закрытии тикета.
@@ -514,7 +514,6 @@
             var rowId = normalizeId($row.attr('data-key') || $row.find('td').first().text());
             if (!rowId) return;
 
-            // ★ Если тикет закрыт (notActive) — чистим куки и завершаем задачу
             if ($row.hasClass('notActive')) {
                 console.log('[viewed] клик по закрытому тикету (notActive) — очистка и завершение');
                 removeIdFromAllCookies(rowId, 'клик по закрытому тикету');
@@ -554,6 +553,8 @@
         $(document).on('click', 'a.btn.btn-primary[href*="/project/default/view?id="]', function (e) {
             var $link = $(this);
             var href = $link.attr('href') || '';
+            console.log('[viewed] КЛИК ПО «ГЛАЗ» — обработчик сработал, href =', href);
+
             var m = href.match(/[?&]id=([^&]+)/);
             var rowId = m ? normalizeId(decodeURIComponent(m[1])) : null;
 
@@ -587,6 +588,11 @@
             if ($row.length) console.log('дамп строки:', dumpRow($row));
             console.log('currentTicketId:', currentTicketId);
             console.groupEnd();
+
+            // ★ Немедленно добавляем в viewedIds, если тикет новый и ещё не там
+            if (isNew && !wasViewed) {
+                addIdToViewed(rowId, 'клик по «глаз» (новый тикет, немедленно)');
+            }
         });
 
         /* ========== 2a. Галочка «В работе» ========== */
@@ -704,7 +710,6 @@
             console.log('sent:', sent, '| rowId:', rowId, '| ignore:', ignore, '| inProgress:', inProgress, '| recurring:', recurring);
             console.log('currentTicketIsNew:', currentTicketIsNew);
 
-            // ★ Если тикет закрыт (notActive) — очищаем всё и завершаем задачу
             var $row = findRowById(rowId);
             if ($row.length && $row.hasClass('notActive')) {
                 console.log('[viewed] тикет', rowId, 'закрыт (notActive) → очистка всех кук + завершение задачи');
@@ -794,7 +799,6 @@
                 var $row = $(this);
                 var key = normalizeId($row.data('key') || $row.find('td').first().text());
 
-                // ★ Тикет закрыт (notActive) → удаляем из всех кук и завершаем задачу
                 if ($row.hasClass('notActive')) {
                     if (viewedIds.indexOf(key) !== -1 || inProgressIds.indexOf(key) !== -1 || recurringIds.indexOf(key) !== -1) {
                         removeIdFromAllCookies(key, 'тикет закрыт (notActive)');
@@ -955,6 +959,6 @@
             }
         };
 
-        console.log('[viewed] Скрипт v4.0 (notActive → очистка кук + завершение YouGile, «глаз» → viewedIds для новых, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
+        console.log('[viewed] Скрипт v4.1 (notActive → очистка кук + завершение YouGile, «глаз» → viewedIds для новых немедленно, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
     });
 })();
