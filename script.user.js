@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      4.1
+// @version      4.2
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты, создаёт задачи в YouGile при взятии в работу и завершает их при закрытии тикета.
@@ -284,7 +284,7 @@
             return false;
         }
 
-        /* ========== YouGile: получение данных из модалки ========== */
+        /* ========== YouGile: получение данных из модалки (без мусора Select2) ========== */
         function getModalData() {
             var $m = $('#ticketModal');
             var ticketId = '';
@@ -297,13 +297,45 @@
                 if (!$th.length) return;
                 var label = $th.text().trim().toLowerCase();
                 var $td = $tr.find('td').first();
-                var value = $td.length ? $td.text().trim() : '';
 
                 if (label === 'id' && !ticketId) {
-                    ticketId = value || $tr.text().replace(/^\s*ID\s*/i, '').trim();
+                    ticketId = $td.length ? $td.text().trim() : '';
+                    if (!ticketId) {
+                        ticketId = $tr.text().replace(/^\s*ID\s*/i, '').trim();
+                    }
                 }
+
                 if (label === 'проект' && !projectName) {
-                    projectName = value || $tr.text().replace(/^\s*Проект\s*/i, '').trim();
+                    // 1) select / Select2
+                    var $select = $td.find('select').first();
+                    if (!$select.length) $select = $('#ticket-edit-project_id');
+                    if ($select.length) {
+                        var val = $select.val();
+                        if (val) {
+                            var $opt = $select.find('option:selected');
+                            projectName = $opt.length ? $opt.text().trim() : '';
+                        }
+                    }
+                    // 2) td без Select2-разметки
+                    if (!projectName && $td.length) {
+                        var $clone = $td.clone();
+                        $clone.find('.select2-container, .select2-selection, .select2-selection__rendered, .select2-dropdown, .select2-search, .select2-results, button, .btn').remove();
+                        projectName = $clone.text().trim();
+                    }
+                    // 3) вся строка без Select2-разметки
+                    if (!projectName) {
+                        var $cloneTr = $tr.clone();
+                        $cloneTr.find('.select2-container, .select2-selection, .select2-selection__rendered, .select2-dropdown, .select2-search, .select2-results, button, .btn').remove();
+                        projectName = $cloneTr.text().replace(/^\s*Проект\s*/i, '').trim();
+                    }
+                    // 4) чистка от placeholder / ×
+                    if (projectName) {
+                        projectName = projectName
+                            .replace(/Выберите проект\s*\.*\s*/gi, '')
+                            .replace(/×/g, '')
+                            .replace(/\s+/g, ' ')
+                            .trim();
+                    }
                 }
             });
 
@@ -360,6 +392,14 @@
             if (data.ticketTitle) parts.push(data.ticketTitle);
             var title = parts.join(' ');
             if (!title) title = 'Тикет ' + rowId;
+
+            // ★ Чистим название от возможного мусора
+            title = title
+                .replace(/Выберите проект\s*\.*\s*/gi, '')
+                .replace(/×/g, '')
+                .replace(/<[^>]*>/g, '')
+                .replace(/\s+/g, ' ')
+                .trim();
 
             var isExp = isExperimentTitle(data.ticketTitle) || isExperimentTitle(data.projectName);
             var columnId = isExp ? YG_COLUMN_EXP : YG_COLUMN_NEW;
@@ -959,6 +999,6 @@
             }
         };
 
-        console.log('[viewed] Скрипт v4.1 (notActive → очистка кук + завершение YouGile, «глаз» → viewedIds для новых немедленно, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
+        console.log('[viewed] Скрипт v4.2 (notActive → очистка кук + завершение YouGile, «глаз» → viewedIds для новых немедленно, Select2-чистка, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
     });
 })();
