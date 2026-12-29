@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LK Intelsib — подсветка просмотренных, «в работе» и повторяющихся тикетов + YouGile
 // @namespace    https://lk.intelsib.ru/
-// @version      4.2
+// @version      4.3
 // @updateURL    https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @downloadURL  https://raw.githubusercontent.com/elizavetamurzakova-dev/intelsib_ticket/main/script.user.js
 // @description  Подсвечивает тикеты, создаёт задачи в YouGile при взятии в работу и завершает их при закрытии тикета.
@@ -306,7 +306,6 @@
                 }
 
                 if (label === 'проект' && !projectName) {
-                    // 1) select / Select2
                     var $select = $td.find('select').first();
                     if (!$select.length) $select = $('#ticket-edit-project_id');
                     if ($select.length) {
@@ -316,19 +315,16 @@
                             projectName = $opt.length ? $opt.text().trim() : '';
                         }
                     }
-                    // 2) td без Select2-разметки
                     if (!projectName && $td.length) {
                         var $clone = $td.clone();
                         $clone.find('.select2-container, .select2-selection, .select2-selection__rendered, .select2-dropdown, .select2-search, .select2-results, button, .btn').remove();
                         projectName = $clone.text().trim();
                     }
-                    // 3) вся строка без Select2-разметки
                     if (!projectName) {
                         var $cloneTr = $tr.clone();
                         $cloneTr.find('.select2-container, .select2-selection, .select2-selection__rendered, .select2-dropdown, .select2-search, .select2-results, button, .btn').remove();
                         projectName = $cloneTr.text().replace(/^\s*Проект\s*/i, '').trim();
                     }
-                    // 4) чистка от placeholder / ×
                     if (projectName) {
                         projectName = projectName
                             .replace(/Выберите проект\s*\.*\s*/gi, '')
@@ -393,7 +389,6 @@
             var title = parts.join(' ');
             if (!title) title = 'Тикет ' + rowId;
 
-            // ★ Чистим название от возможного мусора
             title = title
                 .replace(/Выберите проект\s*\.*\s*/gi, '')
                 .replace(/×/g, '')
@@ -590,7 +585,7 @@
         });
 
         /* ========== 1b. Клик по кнопке «глаз» (view?id=...) ========== */
-        $(document).on('click', 'a.btn.btn-primary[href*="/project/default/view?id="]', function (e) {
+        $(document).on('click', 'a[href*="/project/default/view"]', function (e) {
             var $link = $(this);
             var href = $link.attr('href') || '';
             console.log('[viewed] КЛИК ПО «ГЛАЗ» — обработчик сработал, href =', href);
@@ -632,6 +627,20 @@
             // ★ Немедленно добавляем в viewedIds, если тикет новый и ещё не там
             if (isNew && !wasViewed) {
                 addIdToViewed(rowId, 'клик по «глаз» (новый тикет, немедленно)');
+            }
+        });
+
+        /* ========== 1c. Страховка: mousedown по «глаз» — сохраняем ID в sessionStorage ========== */
+        $(document).on('mousedown', 'a[href*="/project/default/view"]', function () {
+            var href = $(this).attr('href') || '';
+            var m = href.match(/[?&]id=([^&]+)/);
+            if (!m) return;
+            var rowId = normalizeId(decodeURIComponent(m[1]));
+            var $row = $(this).closest('tr');
+            var isNew = $row.length && $row.hasClass('newMessage');
+            if (isNew) {
+                try { sessionStorage.setItem('viewed_pending_' + rowId, '1'); } catch (e) {}
+                console.log('[viewed] mousedown по «глаз»: сохранили pending для', rowId);
             }
         });
 
@@ -875,6 +884,20 @@
 
         /* ========== 7. Инициализация ========== */
         $(function () {
+            // ★ Добавляем pending из sessionStorage (клик по «глаз» перед переходом)
+            try {
+                for (var i = 0; i < sessionStorage.length; i++) {
+                    var key = sessionStorage.key(i);
+                    if (key && key.indexOf('viewed_pending_') === 0) {
+                        var pendingId = key.replace('viewed_pending_', '');
+                        if (pendingId) {
+                            addIdToViewed(pendingId, 'pending из sessionStorage (клик по «глаз»)');
+                            sessionStorage.removeItem(key);
+                        }
+                    }
+                }
+            } catch (e) {}
+
             ensureCheckboxes();
             highlightTickets();
             setInterval(ensureCheckboxes, 1000);
@@ -999,6 +1022,6 @@
             }
         };
 
-        console.log('[viewed] Скрипт v4.2 (notActive → очистка кук + завершение YouGile, «глаз» → viewedIds для новых немедленно, Select2-чистка, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
+        console.log('[viewed] Скрипт v4.3 (notActive → очистка кук + завершение YouGile, «глаз» → viewedIds + sessionStorage pending, TTL = ' + YG_CREATED_TTL_MINUTES + ' мин) инициализирован.');
     });
 })();
